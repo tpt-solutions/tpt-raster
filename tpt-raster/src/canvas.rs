@@ -18,7 +18,7 @@ use tpt_canvas::text::ShapedRun;
 use tpt_canvas::{Affine2 as CanvasAffine2, CanvasBackend, Rect};
 
 use crate::composite::{SourceOver, composite_surface};
-use crate::geometry::{Affine2, FlattenedPath, Paint};
+use crate::geometry::{Affine2, FlattenedPath, GradientStop, Paint};
 use crate::pixel::PixelFormat;
 use crate::rasterize::{Mask, coverage_mask, fill_mask};
 use crate::surface::{Surface, SurfaceError};
@@ -90,11 +90,53 @@ fn is_similarity(t: &Affine2) -> bool {
     libm::fabsf((c * c + d * d) - scale2) <= tol && libm::fabsf(a * c + b * d) <= tol
 }
 
+/// Copies a gradient's stops into `buf` as straight sRGB, in device-independent offsets.
+///
+/// Returns `false` for gradients this rasterizer does not draw: non-pad spread, non-sRGB
+/// interpolation, no stops, offsets outside `0..=1`, or offsets out of order.
+fn gradient_stops(
+    src: &[tpt_canvas::color::Stop],
+    spread: SpreadMode,
+    space: CanvasColorSpace,
+    buf: &mut Vec<GradientStop>,
+) -> bool {
+    if spread != SpreadMode::Pad || space != CanvasColorSpace::Srgb || src.is_empty() {
+        return false;
+    }
+    let ordered = src
+        .iter()
+        .all(|s| s.offset.is_finite() && (0.0..=1.0).contains(&s.offset))
+        && src.windows(2).all(|w| w[0].offset <= w[1].offset);
+    if !ordered {
+        return false;
+    }
+    buf.clear();
+    buf.extend(src.iter().map(|s| GradientStop {
+        offset: s.offset,
+        color: [s.color.r, s.color.g, s.color.b, s.color.a],
+    }));
+    true
+}
+
+/// The two colours of a stop list at offsets 0 and 1, if it has exactly those.
+/// Such gradients take the two-colour paths, which are the original fast path.
+fn two_colour_fast(stops: &[GradientStop]) -> Option<[[f32; 4]; 2]> {
+    match stops {
+        [a, b] if a.offset == 0.0 && b.offset == 1.0 => Some([a.color, b.color]),
+        _ => None,
+    }
+}
+
 /// Converts a `tpt-canvas` paint into one this rasterizer draws, in device space.
 ///
-/// Returns `None` for paints the rasterizer does not draw yet: multi-stop or
-/// non-sRGB gradients, non-pad spread, and radial gradients under a non-uniform map.
-fn to_device_paint(paint: &CanvasPaint, ctm: &Affine2) -> Option<Paint> {
+/// Gradient stops are copied into `buf`, which the returned paint borrows. Returns `None`
+/// for paints the rasterizer does not draw: non-sRGB or non-pad gradients, unsorted or
+/// out-of-range stops, and radial gradients under a non-uniform map.
+fn to_device_paint<'b>(
+    paint: &CanvasPaint,
+    ctm: &Affine2,
+    buf: &'b mut Vec<GradientStop>,
+) -> Option<Paint<'b>> {
     let to_device = |p: tpt_canvas::Vec2| {
         let (x, y) = ctm.apply(p.x, p.y);
         [x, y]
@@ -108,12 +150,22 @@ fn to_device_paint(paint: &CanvasPaint, ctm: &Affine2) -> Option<Paint> {
             spread,
             space,
         } => {
-            let [s0, s1] = two_stops(stops, *spread, *space)?;
-            Some(Paint::Linear {
-                start: to_device(*start),
-                end: to_device(*end),
-                from: s0,
-                to: s1,
+            if !gradient_stops(stops, *spread, *space, buf) {
+                return None;
+            }
+            let (start, end) = (to_device(*start), to_device(*end));
+            if let Some([from, to]) = two_colour_fast(buf) {
+                return Some(Paint::Linear {
+                    start,
+                    end,
+                    from,
+                    to,
+                });
+            }
+            Some(Paint::LinearStops {
+                start,
+                end,
+                stops: buf,
             })
         }
         CanvasPaint::RadialGradient {
@@ -123,35 +175,26 @@ fn to_device_paint(paint: &CanvasPaint, ctm: &Affine2) -> Option<Paint> {
             spread,
             space,
         } => {
-            if !is_similarity(ctm) {
+            if !is_similarity(ctm) || !gradient_stops(stops, *spread, *space, buf) {
                 return None;
             }
-            let [s0, s1] = two_stops(stops, *spread, *space)?;
-            Some(Paint::Radial {
-                center: to_device(*center),
-                radius: radius * device_scale(ctm),
-                from: s0,
-                to: s1,
+            let (center, radius) = (to_device(*center), radius * device_scale(ctm));
+            if let Some([from, to]) = two_colour_fast(buf) {
+                return Some(Paint::Radial {
+                    center,
+                    radius,
+                    from,
+                    to,
+                });
+            }
+            Some(Paint::RadialStops {
+                center,
+                radius,
+                stops: buf,
             })
         }
         _ => None,
     }
-}
-
-/// The two colours of a gradient at offsets 0 and 1, if it has exactly those stops.
-fn two_stops(
-    stops: &[tpt_canvas::color::Stop],
-    spread: SpreadMode,
-    space: CanvasColorSpace,
-) -> Option<[[f32; 4]; 2]> {
-    if spread != SpreadMode::Pad || space != CanvasColorSpace::Srgb || stops.len() != 2 {
-        return None;
-    }
-    let colour = |c: &tpt_canvas::Color| [c.r, c.g, c.b, c.a];
-    if stops[0].offset != 0.0 || stops[1].offset != 1.0 {
-        return None;
-    }
-    Some([colour(&stops[0].color), colour(&stops[1].color)])
 }
 
 /// Flattens a `tpt-canvas` path into contours in user space.
@@ -231,7 +274,8 @@ impl<P: PixelFormat> CanvasBackend for Surface<'_, P> {
             return;
         }
         let ctm = self.canvas.ctm;
-        let Some(device_paint) = to_device_paint(paint, &ctm) else {
+        let mut stops = Vec::new();
+        let Some(device_paint) = to_device_paint(paint, &ctm, &mut stops) else {
             self.count_unsupported();
             return;
         };
@@ -245,7 +289,8 @@ impl<P: PixelFormat> CanvasBackend for Surface<'_, P> {
             return;
         }
         let ctm = self.canvas.ctm;
-        let Some(device_paint) = to_device_paint(paint, &ctm) else {
+        let mut stops = Vec::new();
+        let Some(device_paint) = to_device_paint(paint, &ctm, &mut stops) else {
             self.count_unsupported();
             return;
         };

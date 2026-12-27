@@ -93,9 +93,21 @@ impl FlattenedPath {
     }
 }
 
-/// Paint used to fill a path. Colors are straight `[r, g, b, a]` in `0.0..=1.0`.
+/// One gradient stop: a straight `[r, g, b, a]` colour at an offset in `0.0..=1.0`.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Paint {
+pub struct GradientStop {
+    /// Position along the gradient, in `0.0..=1.0`. Stops must be sorted by offset.
+    pub offset: f32,
+    /// Straight colour at `offset`.
+    pub color: [f32; 4],
+}
+
+/// Paint used to fill a path. Colors are straight `[r, g, b, a]` in `0.0..=1.0`.
+///
+/// Multi-stop gradients borrow their stops, so the paint stays `Copy`. The caller
+/// owns the stop buffer for as long as the paint is used.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Paint<'a> {
     /// One color everywhere.
     Solid([f32; 4]),
     /// Blends `from` at `start` to `to` at `end`. Positions outside the segment clamp to the ends.
@@ -120,9 +132,27 @@ pub enum Paint {
         /// Colour at and beyond the radius.
         to: [f32; 4],
     },
+    /// Linear gradient through any number of sorted stops, clamped at both ends.
+    LinearStops {
+        /// Gradient start, in device space.
+        start: [f32; 2],
+        /// Gradient end, in device space.
+        end: [f32; 2],
+        /// Stops sorted by offset. An empty slice paints transparent.
+        stops: &'a [GradientStop],
+    },
+    /// Radial gradient through any number of sorted stops, clamped at both ends.
+    RadialStops {
+        /// Circle centre, in device space.
+        center: [f32; 2],
+        /// Circle radius, in device space.
+        radius: f32,
+        /// Stops sorted by offset. An empty slice paints transparent.
+        stops: &'a [GradientStop],
+    },
 }
 
-impl Paint {
+impl Paint<'_> {
     /// Straight colour at a point. Gradient evaluation is plain f32 with a fixed operation order.
     pub fn color_at(&self, x: f32, y: f32) -> [f32; 4] {
         match *self {
@@ -132,31 +162,43 @@ impl Paint {
                 end,
                 from,
                 to,
-            } => {
-                let (dx, dy) = (end[0] - start[0], end[1] - start[1]);
-                let len2 = dx * dx + dy * dy;
-                let t = if len2 == 0.0 {
-                    0.0
-                } else {
-                    ((x - start[0]) * dx + (y - start[1]) * dy) / len2
-                };
-                lerp(from, to, t)
-            }
+            } => lerp(from, to, linear_t(start, end, x, y)),
             Paint::Radial {
                 center,
                 radius,
                 from,
                 to,
-            } => {
-                let (dx, dy) = (x - center[0], y - center[1]);
-                let t = if radius <= 0.0 {
-                    1.0
-                } else {
-                    libm::sqrtf(dx * dx + dy * dy) / radius
-                };
-                lerp(from, to, t)
+            } => lerp(from, to, radial_t(center, radius, x, y)),
+            Paint::LinearStops { start, end, stops } => {
+                sample_stops(stops, linear_t(start, end, x, y))
             }
+            Paint::RadialStops {
+                center,
+                radius,
+                stops,
+            } => sample_stops(stops, radial_t(center, radius, x, y)),
         }
+    }
+}
+
+/// Position of `(x, y)` along the axis `start → end`, unclamped.
+fn linear_t(start: [f32; 2], end: [f32; 2], x: f32, y: f32) -> f32 {
+    let (dx, dy) = (end[0] - start[0], end[1] - start[1]);
+    let len2 = dx * dx + dy * dy;
+    if len2 == 0.0 {
+        0.0
+    } else {
+        ((x - start[0]) * dx + (y - start[1]) * dy) / len2
+    }
+}
+
+/// Distance from `center` in units of `radius`, unclamped.
+fn radial_t(center: [f32; 2], radius: f32, x: f32, y: f32) -> f32 {
+    let (dx, dy) = (x - center[0], y - center[1]);
+    if radius <= 0.0 {
+        1.0
+    } else {
+        libm::sqrtf(dx * dx + dy * dy) / radius
     }
 }
 
@@ -165,4 +207,66 @@ impl Paint {
 fn lerp(from: [f32; 4], to: [f32; 4], t: f32) -> [f32; 4] {
     let t = if t.is_nan() { 0.0 } else { t.clamp(0.0, 1.0) };
     [0, 1, 2, 3].map(|i| from[i] + (to[i] - from[i]) * t)
+}
+
+/// The colour of a sorted stop list at position `t`, with `t` clamped to the first and last offset.
+///
+/// A NaN `t` maps to the first stop. An empty list gives transparent black.
+pub fn sample_stops(stops: &[GradientStop], t: f32) -> [f32; 4] {
+    let (Some(first), Some(last)) = (stops.first(), stops.last()) else {
+        return [0.0; 4];
+    };
+    if t.is_nan() || t <= first.offset {
+        return first.color;
+    }
+    if t >= last.offset {
+        return last.color;
+    }
+    // The first stop strictly after `t`. At a hard edge the later colour wins.
+    let next = stops.partition_point(|s| s.offset <= t);
+    let (a, b) = (stops[next - 1], stops[next]);
+    let span = b.offset - a.offset;
+    if span <= 0.0 {
+        return b.color;
+    }
+    lerp(a.color, b.color, (t - a.offset) / span)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn stop(offset: f32, c: f32) -> GradientStop {
+        GradientStop {
+            offset,
+            color: [c, c, c, 1.0],
+        }
+    }
+
+    #[test]
+    fn sample_stops_clamps_and_interpolates_between_neighbours() {
+        let stops = [stop(0.0, 0.0), stop(0.5, 1.0), stop(1.0, 0.0)];
+        assert_eq!(sample_stops(&stops, -1.0)[0], 0.0);
+        assert_eq!(sample_stops(&stops, 0.25)[0], 0.5);
+        assert_eq!(sample_stops(&stops, 0.5)[0], 1.0);
+        assert_eq!(sample_stops(&stops, 0.75)[0], 0.5);
+        assert_eq!(sample_stops(&stops, 2.0)[0], 0.0);
+        assert_eq!(sample_stops(&stops, f32::NAN)[0], 0.0);
+    }
+
+    #[test]
+    fn sample_stops_with_a_hard_edge_takes_the_later_colour() {
+        let stops = [
+            stop(0.0, 0.0),
+            stop(0.5, 0.2),
+            stop(0.5, 0.8),
+            stop(1.0, 1.0),
+        ];
+        assert_eq!(sample_stops(&stops, 0.5)[0], 0.8);
+    }
+
+    #[test]
+    fn empty_stops_are_transparent() {
+        assert_eq!(sample_stops(&[], 0.3), [0.0; 4]);
+    }
 }

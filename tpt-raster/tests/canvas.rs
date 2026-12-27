@@ -304,15 +304,24 @@ fn translucent_layer_composites_onto_its_parent() {
     assert_eq!(p[3], 255);
 }
 
+fn gradient(stops: Vec<Stop>, spread: SpreadMode) -> Paint {
+    Paint::LinearGradient {
+        start: Vec2 { x: 0.0, y: 0.0 },
+        end: Vec2 { x: 4.0, y: 0.0 },
+        stops,
+        spread,
+        space: ColorSpace::Srgb,
+    }
+}
+
 #[test]
-fn unsupported_gradient_is_counted() {
+fn three_stop_gradient_is_drawn_not_counted() {
     let mut sq = PathBuilder::new();
     sq.rect(0.0, 0.0, 4.0, 4.0);
     let square = sq.build();
-    let three_stops = Paint::LinearGradient {
-        start: Vec2 { x: 0.0, y: 0.0 },
-        end: Vec2 { x: 4.0, y: 0.0 },
-        stops: vec![
+    // Black at 0, white at 0.5, black at 1, along x from 0 to 4.
+    let paint = gradient(
+        vec![
             Stop {
                 offset: 0.0,
                 color: Color::BLACK,
@@ -326,10 +335,65 @@ fn unsupported_gradient_is_counted() {
                 color: Color::BLACK,
             },
         ],
-        spread: SpreadMode::Pad,
-        space: ColorSpace::Srgb,
-    };
+        SpreadMode::Pad,
+    );
     let mut s = Surface::<Rgba8>::new(4, 4, ColorSpaceId::Srgb).unwrap();
-    s.fill_path(&square, &three_stops, FillRule::NonZero);
+    s.fill_path(&square, &paint, FillRule::NonZero);
+
+    assert_eq!(s.unsupported(), 0);
+    // Pixel centres at x+0.5 give t = 0.125, 0.375, 0.625, 0.875.
+    // Channel values: 0.25, 0.75, 0.75, 0.25, i.e. 64, 191, 191, 64.
+    for (x, want) in [(0, 64), (1, 191), (2, 191), (3, 64)] {
+        let p = px(&s, x, 2);
+        assert!((p[0] as i32 - want).abs() <= 1, "x={x}: {p:?}, want {want}");
+        assert_eq!(p[0], p[1]);
+        assert_eq!(p[3], 255);
+    }
+}
+
+#[test]
+fn unsorted_gradient_stops_are_counted_and_skipped() {
+    let mut sq = PathBuilder::new();
+    sq.rect(0.0, 0.0, 4.0, 4.0);
+    let square = sq.build();
+    let paint = gradient(
+        vec![
+            Stop {
+                offset: 0.5,
+                color: Color::WHITE,
+            },
+            Stop {
+                offset: 0.0,
+                color: Color::BLACK,
+            },
+        ],
+        SpreadMode::Pad,
+    );
+    let mut s = Surface::<Rgba8>::new(4, 4, ColorSpaceId::Srgb).unwrap();
+    s.fill_path(&square, &paint, FillRule::NonZero);
+    assert_eq!(s.unsupported(), 1);
+    assert!(s.as_slice().iter().all(|p| *p == [0u8; 4]));
+}
+
+#[test]
+fn repeat_spread_gradient_is_counted_and_skipped() {
+    let mut sq = PathBuilder::new();
+    sq.rect(0.0, 0.0, 4.0, 4.0);
+    let square = sq.build();
+    let paint = gradient(
+        vec![
+            Stop {
+                offset: 0.0,
+                color: Color::BLACK,
+            },
+            Stop {
+                offset: 1.0,
+                color: Color::WHITE,
+            },
+        ],
+        SpreadMode::Repeat,
+    );
+    let mut s = Surface::<Rgba8>::new(4, 4, ColorSpaceId::Srgb).unwrap();
+    s.fill_path(&square, &paint, FillRule::NonZero);
     assert_eq!(s.unsupported(), 1);
 }
