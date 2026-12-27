@@ -2,7 +2,7 @@
 //! as calling `rasterize_path` directly, through both static and `dyn` dispatch.
 
 use tpt_canvas::color::{Color, ColorSpace, Stop};
-use tpt_canvas::path::PathBuilder;
+use tpt_canvas::path::{Path, PathBuilder};
 use tpt_canvas::style::StrokeStyle;
 use tpt_canvas::style::{BlendMode, FillRule, Paint, SpreadMode};
 use tpt_canvas::{Affine2 as CanvasAffine2, CanvasBackend, Vec2};
@@ -396,4 +396,57 @@ fn repeat_spread_gradient_is_counted_and_skipped() {
     let mut s = Surface::<Rgba8>::new(4, 4, ColorSpaceId::Srgb).unwrap();
     s.fill_path(&square, &paint, FillRule::NonZero);
     assert_eq!(s.unsupported(), 1);
+}
+
+/// A font with one glyph: a 2x2 square at the glyph origin, in a 100-unit em.
+struct SquareFont;
+
+impl tpt_canvas::GlyphSource for SquareFont {
+    fn units_per_em(&self, font_id: u32) -> Option<f32> {
+        (font_id == 1).then_some(100.0)
+    }
+
+    fn outline(&self, font_id: u32, _glyph: u32) -> Option<Path> {
+        if font_id != 1 {
+            return None;
+        }
+        let mut b = PathBuilder::new();
+        b.rect(0.0, 0.0, 2.0, 2.0);
+        Some(b.build())
+    }
+}
+
+fn one_glyph_run(x: f32, y: f32, size: f32) -> tpt_canvas::ShapedRun {
+    let mut run = tpt_canvas::ShapedRun::new(1, size);
+    run.push(0, Vec2 { x, y });
+    run
+}
+
+#[test]
+fn glyph_runs_draw_through_a_glyph_source() {
+    // The context lowers each glyph to an outline fill, so the backend needs no glyph support.
+    let mut s = Surface::<Rgba8>::new(4, 4, ColorSpaceId::Srgb).unwrap();
+    {
+        let mut ctx = tpt_canvas::Context::new(&mut s);
+        ctx.set_glyph_source(Box::new(SquareFont));
+        ctx.set_fill_paint(Paint::Solid(Color::rgba(1.0, 0.0, 0.0, 1.0)));
+        // Origin (1, 3): the glyph's y-up square lands on pixels x 1..3, y 1..3.
+        ctx.draw_glyphs(&one_glyph_run(1.0, 3.0, 100.0));
+    }
+    assert_eq!(s.unsupported(), 0);
+    assert_eq!(px(&s, 1, 1), [255, 0, 0, 255]);
+    assert_eq!(px(&s, 2, 2), [255, 0, 0, 255]);
+    assert_eq!(px(&s, 0, 0), [0, 0, 0, 0]);
+    assert_eq!(px(&s, 3, 3), [0, 0, 0, 0]);
+}
+
+#[test]
+fn glyph_runs_without_a_source_are_counted() {
+    let mut s = Surface::<Rgba8>::new(4, 4, ColorSpaceId::Srgb).unwrap();
+    {
+        let mut ctx = tpt_canvas::Context::new(&mut s);
+        ctx.draw_glyphs(&one_glyph_run(1.0, 3.0, 100.0));
+    }
+    assert_eq!(s.unsupported(), 1);
+    assert!(s.as_slice().iter().all(|p| *p == [0u8; 4]));
 }
