@@ -325,8 +325,6 @@ fn draw_image_quad<P: PixelFormat>(
         .invert()
         .ok_or(SurfaceError::SingularTransform)?;
     let (src_cs, dst_cs) = (image.color_space(), target.color_space());
-    let (sx0, sy0) = (src_rect.x, src_rect.y);
-    let (sx1, sy1) = (src_rect.x + src_rect.w, src_rect.y + src_rect.h);
     for y in 0..target.height() {
         for x in 0..target.width() {
             let cov = mask.get(x, y);
@@ -334,10 +332,8 @@ fn draw_image_quad<P: PixelFormat>(
                 continue;
             }
             let (sx, sy) = inv.apply(x as f32 + 0.5, y as f32 + 0.5);
-            if !(sx >= sx0 && sx < sx1 && sy >= sy0 && sy < sy1) {
-                continue;
-            }
-            let mut s = sample_premultiplied(image, sx, sy, Interp::Nearest, EdgeMode::Transparent);
+            // Past the image edge the edge pixel repeats, as in the other tpt-canvas backends.
+            let mut s = sample_premultiplied(image, sx, sy, Interp::Nearest, EdgeMode::Clamp);
             if src_cs != dst_cs {
                 s = convert_premultiplied(s, src_cs, dst_cs);
             }

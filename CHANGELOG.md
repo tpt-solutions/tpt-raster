@@ -4,6 +4,13 @@
 
 Pre-1.0. The API may change.
 
+### Added
+- `codec` module, moved from `tpt-canvas-raster`: PNG encode and decode, and zlib compress and
+  inflate. `codec::png::decode_rgba8` returns a straight-alpha `Rgba8` surface, so an 8-bit RGBA
+  round trip is exact. `codec::png::encode_surface` takes any pixel format, and
+  `codec::straight_rgba8` gives the straight bytes.
+- `Surface::premultiplied_pixels`, the layout the GPU reference executor uses for comparisons.
+
 ### Changed
 - Stub crates removed. `tpt-colour`, `tpt-canvas` and `tpt-testkit` are real sibling crates.
   Local geometry and colour helpers live in `geometry` and `colour`, and the crate depends on
@@ -14,6 +21,10 @@ Pre-1.0. The API may change.
   or out-of-range stops are counted by `Surface::unsupported()` and skipped.
 - The 12 canvas blend modes (`set_blend_mode`) apply to fills, strokes, blurred fills and clears
   through `tpt_colour::composite::blend`. Normal keeps the source-over path.
+- Blurs (`fill_path_blurred`) now use three box passes with radii from
+  `tpt_canvas::blur::box_radii`, the same widths every backend uses. They were a true Gaussian.
+- `draw_image` past the source image's edge repeats the edge pixel (nearest, clamped), as the
+  other tpt-canvas backends do. Pixels were previously skipped.
 - `clear_path` fades covered pixels toward transparent in proportion to coverage. `fill_path_blurred`
   blurs the coverage mask with a separable Gaussian (sigma in user units). Both respect the clip and
   layers.

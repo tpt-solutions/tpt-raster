@@ -760,3 +760,20 @@ fn pattern_with_unregistered_image_is_counted() {
     assert_eq!(s.unsupported(), 1);
     assert!(s.as_slice().iter().all(|p| *p == [0u8; 4]));
 }
+
+#[test]
+fn draw_image_source_past_the_edge_repeats_the_edge_pixel() {
+    let mut s = Surface::<Rgba8>::new(4, 1, ColorSpaceId::Srgb).unwrap();
+    s.add_image(ImageId(1), red_blue_image());
+    // The source rectangle runs past the 2-pixel image, so the last column repeats, as the
+    // other tpt-canvas backends do.
+    s.draw_image(
+        &image_ref(1),
+        Rect::new(0.0, 0.0, 4.0, 1.0),
+        Rect::new(0.0, 0.0, 4.0, 1.0),
+    );
+    assert_eq!(px(&s, 0, 0), [255, 0, 0, 255]);
+    assert_eq!(px(&s, 1, 0), [0, 0, 255, 255]);
+    assert_eq!(px(&s, 2, 0), [0, 0, 255, 255]);
+    assert_eq!(px(&s, 3, 0), [0, 0, 255, 255]);
+}

@@ -104,6 +104,19 @@ fn required_len(width: u32, height: u32, stride: u32) -> Result<usize, SurfaceEr
 }
 
 impl<'a, P: PixelFormat> Surface<'a, P> {
+    /// Every pixel as premultiplied `[r, g, b, a]` in row-major order. This is the layout of
+    /// the GPU reference executor, so parity tests compare these directly.
+    pub fn premultiplied_pixels(&self) -> Vec<[f32; 4]> {
+        let mut out = Vec::with_capacity(self.width() as usize * self.height() as usize);
+        for y in 0..self.height() {
+            for x in 0..self.width() {
+                let [r, g, b, a] = self.get_pixel(x, y).to_f32();
+                out.push([r * a, g * a, b * a, a]);
+            }
+        }
+        out
+    }
+
     /// Allocates an owned, zero-filled surface with `stride == width`.
     pub fn new(width: u32, height: u32, color_space: ColorSpaceId) -> Result<Self, SurfaceError> {
         let len = (width as usize)

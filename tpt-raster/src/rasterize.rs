@@ -69,46 +69,25 @@ impl Mask {
         }
     }
 
-    /// A copy of this mask smeared by a separable Gaussian of standard deviation `sigma`
-    /// (device pixels). Coverage outside the mask is zero, so edges fade out at the border.
-    /// A non-positive or non-finite `sigma` returns an unchanged copy.
+    /// A copy of this mask blurred the way every tpt-canvas backend blurs: three box passes
+    /// whose widths come from `tpt_canvas::blur::box_radii`, so backends agree. Coverage
+    /// outside the mask is zero, so edges fade out at the border. A non-positive or non-finite
+    /// `sigma` returns an unchanged copy.
     pub fn blurred(&self, sigma: f32) -> Mask {
-        let kernel = crate::filter::gaussian_kernel(sigma);
-        if kernel.len() == 1 {
+        if !sigma.is_finite() || sigma <= 0.0 || self.width == 0 || self.height == 0 {
             return self.clone();
         }
-        let r = (kernel.len() / 2) as i64;
-        let (w, h) = (self.width as i64, self.height as i64);
-        let mut horizontal = vec![0.0f32; self.data.len()];
-        for y in 0..h {
-            for x in 0..w {
-                let mut acc = 0.0f32;
-                for (k, weight) in kernel.iter().enumerate() {
-                    let sx = x + k as i64 - r;
-                    if (0..w).contains(&sx) {
-                        acc += weight * self.data[(y * w + sx) as usize];
-                    }
-                }
-                horizontal[(y * w + x) as usize] = acc;
-            }
-        }
-        let mut data = vec![0.0f32; self.data.len()];
-        for y in 0..h {
-            for x in 0..w {
-                let mut acc = 0.0f32;
-                for (k, weight) in kernel.iter().enumerate() {
-                    let sy = y + k as i64 - r;
-                    if (0..h).contains(&sy) {
-                        acc += weight * horizontal[(sy * w + x) as usize];
-                    }
-                }
-                data[(y * w + x) as usize] = acc;
-            }
+        let (w, h) = (self.width as usize, self.height as usize);
+        let mut buf = self.data.clone();
+        let mut tmp = vec![0.0f32; buf.len()];
+        for r in tpt_canvas::blur::box_radii(sigma) {
+            box_pass_horizontal(&buf, &mut tmp, w, h, r);
+            box_pass_vertical(&tmp, &mut buf, w, h, r);
         }
         Mask {
             width: self.width,
             height: self.height,
-            data,
+            data: buf,
         }
     }
 
@@ -121,6 +100,42 @@ impl Mask {
             *a *= *b;
         }
         Ok(())
+    }
+}
+
+/// Averages each row over a window of `2r + 1` pixels, reading `src` and writing `dst`.
+fn box_pass_horizontal(src: &[f32], dst: &mut [f32], w: usize, h: usize, r: usize) {
+    let norm = 1.0 / (2 * r + 1) as f32;
+    for y in 0..h {
+        let row = &src[y * w..(y + 1) * w];
+        let out = &mut dst[y * w..(y + 1) * w];
+        let mut sum: f32 = row[..=r.min(w - 1)].iter().sum();
+        for x in 0..w {
+            out[x] = sum * norm;
+            if x + r + 1 < w {
+                sum += row[x + r + 1];
+            }
+            if x >= r {
+                sum -= row[x - r];
+            }
+        }
+    }
+}
+
+/// Averages each column over a window of `2r + 1` pixels, reading `src` and writing `dst`.
+fn box_pass_vertical(src: &[f32], dst: &mut [f32], w: usize, h: usize, r: usize) {
+    let norm = 1.0 / (2 * r + 1) as f32;
+    for x in 0..w {
+        let mut sum: f32 = (0..=r.min(h - 1)).map(|y| src[y * w + x]).sum();
+        for y in 0..h {
+            dst[y * w + x] = sum * norm;
+            if y + r + 1 < h {
+                sum += src[(y + r + 1) * w + x];
+            }
+            if y >= r {
+                sum -= src[(y - r) * w + x];
+            }
+        }
     }
 }
 
