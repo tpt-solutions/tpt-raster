@@ -2,10 +2,11 @@
 //! as calling `rasterize_path` directly, through both static and `dyn` dispatch.
 
 use tpt_canvas::color::{Color, ColorSpace, Stop};
+use tpt_canvas::image::{ImageId, ImageRef};
 use tpt_canvas::path::{Path, PathBuilder};
 use tpt_canvas::style::StrokeStyle;
 use tpt_canvas::style::{BlendMode, FillRule, Paint, SpreadMode};
-use tpt_canvas::{Affine2 as CanvasAffine2, CanvasBackend, Vec2};
+use tpt_canvas::{Affine2 as CanvasAffine2, CanvasBackend, Rect, Vec2};
 use tpt_raster::Surface;
 use tpt_raster::colour::ColorSpaceId;
 use tpt_raster::geometry::{Affine2, FlattenedPath, Paint as DevicePaint};
@@ -449,4 +450,123 @@ fn glyph_runs_without_a_source_are_counted() {
     }
     assert_eq!(s.unsupported(), 1);
     assert!(s.as_slice().iter().all(|p| *p == [0u8; 4]));
+}
+
+/// A 2x1 image: red then blue, both opaque.
+fn red_blue_image() -> Surface<'static, Rgba8> {
+    let mut img = Surface::<Rgba8>::new(2, 1, ColorSpaceId::Srgb).unwrap();
+    img.set_pixel(
+        0,
+        0,
+        Rgba8 {
+            r: 255,
+            g: 0,
+            b: 0,
+            a: 255,
+        },
+    );
+    img.set_pixel(
+        1,
+        0,
+        Rgba8 {
+            r: 0,
+            g: 0,
+            b: 255,
+            a: 255,
+        },
+    );
+    img
+}
+
+fn image_ref(id: u32) -> ImageRef {
+    ImageRef {
+        id: ImageId(id),
+        width: 2,
+        height: 1,
+    }
+}
+
+#[test]
+fn draw_image_copies_registered_pixels() {
+    let mut s = Surface::<Rgba8>::new(4, 1, ColorSpaceId::Srgb).unwrap();
+    s.add_image(ImageId(1), red_blue_image());
+    s.draw_image(
+        &image_ref(1),
+        Rect::new(0.0, 0.0, 2.0, 1.0),
+        Rect::new(0.0, 0.0, 2.0, 1.0),
+    );
+
+    assert_eq!(s.unsupported(), 0);
+    assert_eq!(px(&s, 0, 0), [255, 0, 0, 255]);
+    assert_eq!(px(&s, 1, 0), [0, 0, 255, 255]);
+    assert_eq!(
+        px(&s, 2, 0),
+        [0, 0, 0, 0],
+        "outside the destination rectangle"
+    );
+}
+
+#[test]
+fn draw_image_scales_nearest_neighbour_into_the_destination() {
+    let mut s = Surface::<Rgba8>::new(4, 1, ColorSpaceId::Srgb).unwrap();
+    s.add_image(ImageId(1), red_blue_image());
+    s.draw_image(
+        &image_ref(1),
+        Rect::new(0.0, 0.0, 2.0, 1.0),
+        Rect::new(0.0, 0.0, 4.0, 1.0),
+    );
+
+    assert_eq!(s.unsupported(), 0);
+    assert_eq!(px(&s, 0, 0), [255, 0, 0, 255]);
+    assert_eq!(px(&s, 1, 0), [255, 0, 0, 255]);
+    assert_eq!(px(&s, 2, 0), [0, 0, 255, 255]);
+    assert_eq!(px(&s, 3, 0), [0, 0, 255, 255]);
+}
+
+#[test]
+fn draw_image_uses_only_the_source_sub_rectangle() {
+    let mut s = Surface::<Rgba8>::new(2, 1, ColorSpaceId::Srgb).unwrap();
+    s.add_image(ImageId(1), red_blue_image());
+    // Only the blue pixel of the source is drawn, stretched over both destination pixels.
+    s.draw_image(
+        &image_ref(1),
+        Rect::new(1.0, 0.0, 1.0, 1.0),
+        Rect::new(0.0, 0.0, 2.0, 1.0),
+    );
+
+    assert_eq!(px(&s, 0, 0), [0, 0, 255, 255]);
+    assert_eq!(px(&s, 1, 0), [0, 0, 255, 255]);
+}
+
+#[test]
+fn draw_image_with_an_unregistered_id_is_counted() {
+    let mut s = Surface::<Rgba8>::new(4, 1, ColorSpaceId::Srgb).unwrap();
+    s.draw_image(
+        &image_ref(9),
+        Rect::new(0.0, 0.0, 2.0, 1.0),
+        Rect::new(0.0, 0.0, 2.0, 1.0),
+    );
+    assert_eq!(s.unsupported(), 1);
+    assert!(s.as_slice().iter().all(|p| *p == [0u8; 4]));
+}
+
+#[test]
+fn draw_image_respects_the_clip() {
+    let mut s = Surface::<Rgba8>::new(4, 1, ColorSpaceId::Srgb).unwrap();
+    s.add_image(ImageId(1), red_blue_image());
+    let mut left = PathBuilder::new();
+    left.rect(0.0, 0.0, 1.0, 1.0);
+    let left = left.build();
+
+    s.push_clip(&left);
+    s.draw_image(
+        &image_ref(1),
+        Rect::new(0.0, 0.0, 2.0, 1.0),
+        Rect::new(0.0, 0.0, 2.0, 1.0),
+    );
+    s.pop_clip();
+
+    assert_eq!(s.unsupported(), 0);
+    assert_eq!(px(&s, 0, 0), [255, 0, 0, 255], "inside the clip");
+    assert_eq!(px(&s, 1, 0), [0, 0, 0, 0], "outside the clip");
 }

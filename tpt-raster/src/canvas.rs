@@ -7,20 +7,27 @@
 //! never drawn wrong without a record (spec §7.7 rule 4).
 
 use alloc::rc::Rc;
+use alloc::vec;
 use alloc::vec::Vec;
 
 use tpt_canvas::color::ColorSpace as CanvasColorSpace;
-use tpt_canvas::image::ImageRef;
+use tpt_canvas::image::{ImageId, ImageRef};
 use tpt_canvas::path::Path;
 use tpt_canvas::stroke::stroke_outline;
 use tpt_canvas::style::{BlendMode, FillRule, Paint as CanvasPaint, SpreadMode, StrokeStyle};
 use tpt_canvas::text::ShapedRun;
 use tpt_canvas::{Affine2 as CanvasAffine2, CanvasBackend, Rect};
 
+use crate::colour::convert_premultiplied;
+use crate::composite::BlendMode as _;
+
+use crate::colour::premultiply;
+use crate::colour::unpremultiply;
 use crate::composite::{SourceOver, composite_surface};
 use crate::geometry::{Affine2, FlattenedPath, GradientStop, Paint};
 use crate::pixel::PixelFormat;
 use crate::rasterize::{Mask, coverage_mask, fill_mask};
+use crate::sample::{EdgeMode, Interp, sample_premultiplied};
 use crate::surface::{Surface, SurfaceError};
 
 /// Flattening tolerance in device pixels. Converted to user units per transform.
@@ -42,6 +49,7 @@ pub struct CanvasState<P: PixelFormat> {
     clip: Option<Rc<Mask>>,
     clip_stack: Vec<Option<Rc<Mask>>>,
     layers: Vec<Layer<P>>,
+    images: Vec<(ImageId, Rc<Surface<'static, P>>)>,
     unsupported: u64,
     failed: u64,
 }
@@ -55,6 +63,7 @@ impl<P: PixelFormat> Default for CanvasState<P> {
             clip: None,
             clip_stack: Vec::new(),
             layers: Vec::new(),
+            images: Vec::new(),
             unsupported: 0,
             failed: 0,
         }
@@ -226,6 +235,81 @@ fn fill_into<P: PixelFormat>(
     fill_mask(target, &mask, paint)
 }
 
+/// Draws `image` (source rectangle `src_rect`, in its own pixels) into `dst_rect` (user space)
+/// through `ctm`, restricted to `clip`. Nearest-neighbour sampling, straight-alpha `SourceOver`.
+///
+/// The destination quad becomes a coverage mask, so edges are anti-aliased and clips apply the
+/// same way they do to fills.
+fn draw_image_quad<P: PixelFormat>(
+    target: &mut Surface<'_, P>,
+    image: &Surface<'static, P>,
+    src_rect: Rect,
+    dst_rect: Rect,
+    ctm: &Affine2,
+    clip: Option<&Mask>,
+) -> Result<(), SurfaceError> {
+    let quad = {
+        let (x, y, w, h) = (dst_rect.x, dst_rect.y, dst_rect.w, dst_rect.h);
+        let mut q = FlattenedPath::new();
+        q.push_contour(vec![[x, y], [x + w, y], [x + w, y + h], [x, y + h]]);
+        q
+    };
+    let mut mask = coverage_mask(
+        target.width(),
+        target.height(),
+        &quad,
+        ctm,
+        FillRule::NonZero,
+    )?;
+    if let Some(clip) = clip {
+        mask.multiply_by(clip)?;
+    }
+    // Source pixel coordinates → user space → device space.
+    let scale_x = dst_rect.w / src_rect.w;
+    let scale_y = dst_rect.h / src_rect.h;
+    let src_to_user = Affine2 {
+        m: [
+            scale_x,
+            0.0,
+            0.0,
+            scale_y,
+            dst_rect.x - src_rect.x * scale_x,
+            dst_rect.y - src_rect.y * scale_y,
+        ],
+    };
+    let device_from_src = ctm.then_apply(&src_to_user);
+    let inv = device_from_src
+        .invert()
+        .ok_or(SurfaceError::SingularTransform)?;
+    let (src_cs, dst_cs) = (image.color_space(), target.color_space());
+    let (sx0, sy0) = (src_rect.x, src_rect.y);
+    let (sx1, sy1) = (src_rect.x + src_rect.w, src_rect.y + src_rect.h);
+    for y in 0..target.height() {
+        for x in 0..target.width() {
+            let cov = mask.get(x, y);
+            if cov <= 0.0 {
+                continue;
+            }
+            let (sx, sy) = inv.apply(x as f32 + 0.5, y as f32 + 0.5);
+            if !(sx >= sx0 && sx < sx1 && sy >= sy0 && sy < sy1) {
+                continue;
+            }
+            let mut s = sample_premultiplied(image, sx, sy, Interp::Nearest, EdgeMode::Transparent);
+            if src_cs != dst_cs {
+                s = convert_premultiplied(s, src_cs, dst_cs);
+            }
+            if s[3] <= 0.0 {
+                continue;
+            }
+            let s = s.map(|c| c * cov);
+            let d = premultiply(target.get_pixel(x, y).to_f32());
+            let out = unpremultiply(SourceOver::blend(s, d));
+            target.set_pixel(x, y, P::from_f32(out));
+        }
+    }
+    Ok(())
+}
+
 impl<P: PixelFormat> Surface<'_, P> {
     /// Number of operations skipped because this backend does not draw them yet.
     ///
@@ -239,6 +323,16 @@ impl<P: PixelFormat> Surface<'_, P> {
     /// (for example, a coverage mask too large to allocate).
     pub fn failed_fills(&self) -> u64 {
         self.canvas.failed
+    }
+
+    /// Registers `image` under `id` for [`CanvasBackend::draw_image`]. Registering an existing
+    /// id replaces its pixels. Images must use this surface's pixel format.
+    pub fn add_image(&mut self, id: ImageId, image: Surface<'static, P>) {
+        let image = Rc::new(image);
+        match self.canvas.images.iter_mut().find(|(k, _)| *k == id) {
+            Some(slot) => slot.1 = image,
+            None => self.canvas.images.push((id, image)),
+        }
     }
 
     fn count_unsupported(&mut self) {
@@ -310,8 +404,54 @@ impl<P: PixelFormat> CanvasBackend for Surface<'_, P> {
         self.count_unsupported();
     }
 
-    fn draw_image(&mut self, _image: &ImageRef, _src_rect: Rect, _dst_rect: Rect) {
-        self.count_unsupported();
+    fn draw_image(&mut self, image: &ImageRef, src_rect: Rect, dst_rect: Rect) {
+        if self.canvas.blend_blocked() {
+            self.count_unsupported();
+            return;
+        }
+        let Some(source) = self
+            .canvas
+            .images
+            .iter()
+            .find(|(k, _)| *k == image.id)
+            .map(|(_, s)| Rc::clone(s))
+        else {
+            // Never registered: the caller drew with an image this backend does not have.
+            self.count_unsupported();
+            return;
+        };
+        if source.width() != image.width || source.height() != image.height {
+            self.count_unsupported();
+            return;
+        }
+        let finite = [
+            src_rect.x, src_rect.y, src_rect.w, src_rect.h, dst_rect.x, dst_rect.y, dst_rect.w,
+            dst_rect.h,
+        ]
+        .iter()
+        .all(|v| v.is_finite());
+        if !finite
+            || src_rect.w <= 0.0
+            || src_rect.h <= 0.0
+            || dst_rect.w == 0.0
+            || dst_rect.h == 0.0
+        {
+            return;
+        }
+        let ctm = self.canvas.ctm;
+        let clip = self.canvas.clip.clone();
+        let result = match self.canvas.layers.last_mut() {
+            Some(layer) => match layer.surface.as_mut() {
+                Some(surface) => {
+                    draw_image_quad(surface, &source, src_rect, dst_rect, &ctm, clip.as_deref())
+                }
+                None => Err(SurfaceError::SizeOverflow),
+            },
+            None => draw_image_quad(self, &source, src_rect, dst_rect, &ctm, clip.as_deref()),
+        };
+        if result.is_err() {
+            self.count_failed();
+        }
     }
 
     fn clear_path(&mut self, _path: &Path) {
