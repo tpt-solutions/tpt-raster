@@ -20,6 +20,9 @@ Pre-1.0. The API may change.
 - Images registered with `Surface::add_image` draw through `draw_image`: nearest-neighbour
   sampling, the destination quad is anti-aliased, and the clip applies. Images must use the
   target's pixel format.
+- `Paint::Pattern` tiles a registered image over the fill, with the image repeating in both
+  directions and nearest-neighbour sampling. Patterns with an unregistered or empty image are
+  counted by `unsupported()`.
 - Glyph runs draw when the context has a glyph source: `Context` lowers each glyph to an outline
   fill before the backend sees it.
 - Linear and radial gradients take any number of sorted sRGB stops, clamped at both ends.

@@ -159,13 +159,16 @@ fn two_colour_fast(stops: &[GradientStop]) -> Option<[[f32; 4]; 2]> {
 
 /// Converts a `tpt-canvas` paint into one this rasterizer draws, in device space.
 ///
-/// Gradient stops are copied into `buf`, which the returned paint borrows. Returns `None`
-/// for paints the rasterizer does not draw: non-sRGB or non-pad gradients, unsorted or
-/// out-of-range stops, and radial gradients under a non-uniform map.
-fn to_device_paint<'b>(
+/// Gradient stops are copied into `buf`, and pattern pixels into `pattern`; the returned paint
+/// borrows them. Returns `None` for paints the rasterizer does not draw: non-sRGB or non-pad
+/// gradients, unsorted or out-of-range stops, radial gradients under a non-uniform map, and
+/// patterns whose image is not registered or is empty.
+fn to_device_paint<'b, P: PixelFormat>(
     paint: &CanvasPaint,
     ctm: &Affine2,
+    images: &[(ImageId, Rc<Surface<'static, P>>)],
     buf: &'b mut Vec<GradientStop>,
+    pattern: &'b mut Option<Vec<[f32; 4]>>,
 ) -> Option<Paint<'b>> {
     let to_device = |p: tpt_canvas::Vec2| {
         let (x, y) = ctm.apply(p.x, p.y);
@@ -223,7 +226,27 @@ fn to_device_paint<'b>(
                 stops: buf,
             })
         }
-        _ => None,
+        CanvasPaint::Pattern { image, transform } => {
+            let (_, source) = images.iter().find(|(k, _)| k == image)?;
+            let (w, h) = (source.width(), source.height());
+            if w == 0 || h == 0 {
+                return None;
+            }
+            let to_image = ctm.then_apply(&from_canvas_affine(transform)).invert()?;
+            let mut pixels = Vec::with_capacity(w as usize * h as usize);
+            for y in 0..h {
+                for x in 0..w {
+                    pixels.push(source.get_pixel(x, y).to_f32());
+                }
+            }
+            let pixels: &'b [[f32; 4]] = pattern.insert(pixels).as_slice();
+            Some(Paint::Pattern {
+                pixels,
+                width: w as usize,
+                height: h as usize,
+                to_image,
+            })
+        }
     }
 }
 
@@ -417,7 +440,10 @@ impl<P: PixelFormat> CanvasBackend for Surface<'_, P> {
     fn fill_path(&mut self, path: &Path, paint: &CanvasPaint, rule: FillRule) {
         let ctm = self.canvas.ctm;
         let mut stops = Vec::new();
-        let Some(device_paint) = to_device_paint(paint, &ctm, &mut stops) else {
+        let mut pattern = None;
+        let Some(device_paint) =
+            to_device_paint(paint, &ctm, &self.canvas.images, &mut stops, &mut pattern)
+        else {
             self.count_unsupported();
             return;
         };
@@ -428,7 +454,10 @@ impl<P: PixelFormat> CanvasBackend for Surface<'_, P> {
     fn stroke_path(&mut self, path: &Path, paint: &CanvasPaint, style: &StrokeStyle) {
         let ctm = self.canvas.ctm;
         let mut stops = Vec::new();
-        let Some(device_paint) = to_device_paint(paint, &ctm, &mut stops) else {
+        let mut pattern = None;
+        let Some(device_paint) =
+            to_device_paint(paint, &ctm, &self.canvas.images, &mut stops, &mut pattern)
+        else {
             self.count_unsupported();
             return;
         };
@@ -512,7 +541,10 @@ impl<P: PixelFormat> CanvasBackend for Surface<'_, P> {
     fn fill_path_blurred(&mut self, path: &Path, paint: &CanvasPaint, rule: FillRule, sigma: f32) {
         let ctm = self.canvas.ctm;
         let mut stops = Vec::new();
-        let Some(device_paint) = to_device_paint(paint, &ctm, &mut stops) else {
+        let mut pattern = None;
+        let Some(device_paint) =
+            to_device_paint(paint, &ctm, &self.canvas.images, &mut stops, &mut pattern)
+        else {
             self.count_unsupported();
             return;
         };

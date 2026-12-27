@@ -150,6 +150,18 @@ pub enum Paint<'a> {
         /// Stops sorted by offset. An empty slice paints transparent.
         stops: &'a [GradientStop],
     },
+    /// A tiled image. `pixels` is row-major straight colour, `width * height` long.
+    /// `to_image` maps device space into image pixels; the image repeats in both directions.
+    Pattern {
+        /// Straight-colour pixels, row-major.
+        pixels: &'a [[f32; 4]],
+        /// Image width in pixels.
+        width: usize,
+        /// Image height in pixels.
+        height: usize,
+        /// Maps device space into image pixel space.
+        to_image: Affine2,
+    },
 }
 
 impl Paint<'_> {
@@ -177,8 +189,29 @@ impl Paint<'_> {
                 radius,
                 stops,
             } => sample_stops(stops, radial_t(center, radius, x, y)),
+            Paint::Pattern {
+                pixels,
+                width,
+                height,
+                to_image,
+            } => {
+                if width == 0 || height == 0 {
+                    return [0.0; 4];
+                }
+                let (u, v) = to_image.apply(x, y);
+                let col = wrap_index(u, width);
+                let row = wrap_index(v, height);
+                pixels.get(row * width + col).copied().unwrap_or([0.0; 4])
+            }
         }
     }
+}
+
+/// Floors `v` into `0..len` after wrapping it modulo `len`, for tiled sampling.
+fn wrap_index(v: f32, len: usize) -> usize {
+    let len_f = len as f32;
+    let m = v - libm::floorf(v / len_f) * len_f;
+    (libm::floorf(m) as usize).min(len - 1)
 }
 
 /// Position of `(x, y)` along the axis `start → end`, unclamped.

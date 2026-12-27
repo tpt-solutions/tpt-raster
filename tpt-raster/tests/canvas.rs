@@ -704,3 +704,59 @@ fn draw_image_respects_the_clip() {
     assert_eq!(px(&s, 0, 0), [255, 0, 0, 255], "inside the clip");
     assert_eq!(px(&s, 1, 0), [0, 0, 0, 0], "outside the clip");
 }
+
+fn pattern(id: u32, tx: f32) -> Paint {
+    Paint::Pattern {
+        image: ImageId(id),
+        transform: CanvasAffine2 {
+            a: 1.0,
+            b: 0.0,
+            c: 0.0,
+            d: 1.0,
+            e: tx,
+            f: 0.0,
+        },
+    }
+}
+
+#[test]
+fn pattern_fill_tiles_the_registered_image() {
+    let mut sq = PathBuilder::new();
+    sq.rect(0.0, 0.0, 4.0, 4.0);
+    let mut s = Surface::<Rgba8>::new(4, 4, ColorSpaceId::Srgb).unwrap();
+    s.add_image(ImageId(1), red_blue_image());
+    s.fill_path(&sq.build(), &pattern(1, 0.0), FillRule::NonZero);
+
+    assert_eq!(s.unsupported(), 0);
+    for y in 0..4 {
+        assert_eq!(px(&s, 0, y), [255, 0, 0, 255]);
+        assert_eq!(px(&s, 1, y), [0, 0, 255, 255]);
+        assert_eq!(px(&s, 2, y), [255, 0, 0, 255]);
+        assert_eq!(px(&s, 3, y), [0, 0, 255, 255]);
+    }
+}
+
+#[test]
+fn pattern_transform_moves_the_tile() {
+    let mut sq = PathBuilder::new();
+    sq.rect(0.0, 0.0, 4.0, 1.0);
+    let mut s = Surface::<Rgba8>::new(4, 1, ColorSpaceId::Srgb).unwrap();
+    s.add_image(ImageId(1), red_blue_image());
+    // Shifting the pattern right by one pixel puts the red column at x = 1.
+    s.fill_path(&sq.build(), &pattern(1, 1.0), FillRule::NonZero);
+
+    assert_eq!(px(&s, 0, 0), [0, 0, 255, 255]);
+    assert_eq!(px(&s, 1, 0), [255, 0, 0, 255]);
+    assert_eq!(px(&s, 2, 0), [0, 0, 255, 255]);
+}
+
+#[test]
+fn pattern_with_unregistered_image_is_counted() {
+    let mut sq = PathBuilder::new();
+    sq.rect(0.0, 0.0, 4.0, 4.0);
+    let mut s = Surface::<Rgba8>::new(4, 4, ColorSpaceId::Srgb).unwrap();
+    s.fill_path(&sq.build(), &pattern(9, 0.0), FillRule::NonZero);
+
+    assert_eq!(s.unsupported(), 1);
+    assert!(s.as_slice().iter().all(|p| *p == [0u8; 4]));
+}
