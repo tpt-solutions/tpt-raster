@@ -1,7 +1,7 @@
 //! Sampling, edge modes, transformed draws, mipmaps and pattern fills.
 
-use tpt_canvas::Affine2;
-use tpt_color::ColorSpaceId;
+use tpt_raster::colour::ColorSpaceId;
+use tpt_raster::geometry::Affine2;
 use tpt_raster::pixel::{Rgba8, Rgba32F};
 use tpt_raster::sample::{
     EdgeMode, Interp, draw_image, draw_image_mipmapped, mipmap_chain, sample,
@@ -339,8 +339,8 @@ fn fuzz_sampling_and_drawing_stay_finite_and_in_range() {
                 rng.below(100) as f32 - 20.0,
             ],
         };
-        let mode = modes[rng.below(4) as usize];
-        let interp = interps[rng.below(4) as usize];
+        let mode = modes[rng.below(4)];
+        let interp = interps[rng.below(4)];
         let mut dst: Surface<'static, Rgba32F> = Surface::new(7, 7, ColorSpaceId::Srgb).unwrap();
         // A singular transform is allowed to fail, but nothing may panic.
         let _ = draw_image(&mut dst, &src, &t, interp, mode, 1.0);

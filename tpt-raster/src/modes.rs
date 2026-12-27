@@ -27,47 +27,58 @@ macro_rules! porter_duff {
 
 porter_duff!(
     /// Porter-Duff `Clear`: the result is transparent.
-    Clear, |sa, da| (0.0, 0.0)
+    Clear,
+    |sa, da| (0.0, 0.0)
 );
 porter_duff!(
     /// Porter-Duff `Source`: the source replaces the destination.
-    Source, |sa, da| (1.0, 0.0)
+    Source,
+    |sa, da| (1.0, 0.0)
 );
 porter_duff!(
     /// Porter-Duff `Destination`: the destination is kept, the source is ignored.
-    Destination, |sa, da| (0.0, 1.0)
+    Destination,
+    |sa, da| (0.0, 1.0)
 );
 porter_duff!(
     /// Porter-Duff `DestinationOver`: the destination over the source.
-    DestinationOver, |sa, da| (1.0 - da, 1.0)
+    DestinationOver,
+    |sa, da| (1.0 - da, 1.0)
 );
 porter_duff!(
     /// Porter-Duff `SourceIn`: the source, only where the destination is opaque.
-    SourceIn, |sa, da| (da, 0.0)
+    SourceIn,
+    |sa, da| (da, 0.0)
 );
 porter_duff!(
     /// Porter-Duff `DestinationIn`: the destination, only where the source is opaque.
-    DestinationIn, |sa, da| (0.0, sa)
+    DestinationIn,
+    |sa, da| (0.0, sa)
 );
 porter_duff!(
     /// Porter-Duff `SourceOut`: the source, only where the destination is transparent.
-    SourceOut, |sa, da| (1.0 - da, 0.0)
+    SourceOut,
+    |sa, da| (1.0 - da, 0.0)
 );
 porter_duff!(
     /// Porter-Duff `DestinationOut`: the destination, only where the source is transparent.
-    DestinationOut, |sa, da| (0.0, 1.0 - sa)
+    DestinationOut,
+    |sa, da| (0.0, 1.0 - sa)
 );
 porter_duff!(
     /// Porter-Duff `SourceAtop`: the source over the destination, kept inside the destination.
-    SourceAtop, |sa, da| (da, 1.0 - sa)
+    SourceAtop,
+    |sa, da| (da, 1.0 - sa)
 );
 porter_duff!(
     /// Porter-Duff `DestinationAtop`: the destination over the source, kept inside the source.
-    DestinationAtop, |sa, da| (1.0 - da, sa)
+    DestinationAtop,
+    |sa, da| (1.0 - da, sa)
 );
 porter_duff!(
     /// Porter-Duff `Xor`: the parts of source and destination that do not overlap.
-    Xor, |sa, da| (1.0 - da, 1.0 - sa)
+    Xor,
+    |sa, da| (1.0 - da, 1.0 - sa)
 );
 
 /// Porter-Duff `Plus`: additive, clamped to fully opaque.
@@ -164,27 +175,33 @@ fn soft_light(cb: f32, cs: f32) -> f32 {
 
 separable_mode!(
     /// Multiply: darkens by multiplying the channels.
-    Multiply, |cb, cs| multiply(cb, cs)
+    Multiply,
+    |cb, cs| multiply(cb, cs)
 );
 separable_mode!(
     /// Screen: lightens, the inverse of Multiply.
-    Screen, |cb, cs| screen(cb, cs)
+    Screen,
+    |cb, cs| screen(cb, cs)
 );
 separable_mode!(
     /// Overlay: HardLight with the roles of the two layers swapped.
-    Overlay, |cb, cs| hard_light(cs, cb)
+    Overlay,
+    |cb, cs| hard_light(cs, cb)
 );
 separable_mode!(
     /// Darken: the darker of the two channels.
-    Darken, |cb, cs| cb.min(cs)
+    Darken,
+    |cb, cs| cb.min(cs)
 );
 separable_mode!(
     /// Lighten: the lighter of the two channels.
-    Lighten, |cb, cs| cb.max(cs)
+    Lighten,
+    |cb, cs| cb.max(cs)
 );
 separable_mode!(
     /// ColorDodge: brightens the backdrop to reflect the source.
-    ColorDodge, |cb, cs| if cb == 0.0 {
+    ColorDodge,
+    |cb, cs| if cb == 0.0 {
         0.0
     } else if cs >= 1.0 {
         1.0
@@ -194,7 +211,8 @@ separable_mode!(
 );
 separable_mode!(
     /// ColorBurn: darkens the backdrop to reflect the source.
-    ColorBurn, |cb, cs| if cb >= 1.0 {
+    ColorBurn,
+    |cb, cs| if cb >= 1.0 {
         1.0
     } else if cs <= 0.0 {
         0.0
@@ -204,19 +222,23 @@ separable_mode!(
 );
 separable_mode!(
     /// HardLight: Multiply or Screen depending on the source.
-    HardLight, |cb, cs| hard_light(cb, cs)
+    HardLight,
+    |cb, cs| hard_light(cb, cs)
 );
 separable_mode!(
     /// SoftLight: a gentle version of HardLight.
-    SoftLight, |cb, cs| soft_light(cb, cs)
+    SoftLight,
+    |cb, cs| soft_light(cb, cs)
 );
 separable_mode!(
     /// Difference: the absolute difference of the channels.
-    Difference, |cb, cs| (cb - cs).abs()
+    Difference,
+    |cb, cs| (cb - cs).abs()
 );
 separable_mode!(
     /// Exclusion: like Difference, with lower contrast.
-    Exclusion, |cb, cs| cb + cs - 2.0 * cb * cs
+    Exclusion,
+    |cb, cs| cb + cs - 2.0 * cb * cs
 );
 
 // Non-separable modes, from the W3C compositing spec.

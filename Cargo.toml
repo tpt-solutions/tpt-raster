@@ -2,9 +2,6 @@
 resolver = "3"
 members = [
     "tpt-raster",
-    "stubs/tpt-color",
-    "stubs/tpt-canvas",
-    "stubs/tpt-testkit",
 ]
 
 [workspace.package]
@@ -16,10 +13,10 @@ authors = ["TPT Solutions"]
 publish = false
 
 [workspace.dependencies]
-# Local stubs for crates that are not yet available (see TODO.md, Decisions).
-tpt-color = { path = "stubs/tpt-color" }
-tpt-canvas = { path = "stubs/tpt-canvas" }
-tpt-testkit = { path = "stubs/tpt-testkit" }
+# Sibling repos, path-pinned until the single [patch] table exists (TODO.md 0.2).
+tpt-colour = { path = "../tpt-colour/crates/tpt-colour" }
+tpt-canvas = { path = "../tpt-canvas/crates/tpt-canvas" }
+tpt-testkit = { path = "../tpt-testkit/crates/tpt-testkit", default-features = false, features = ["fuzz"] }
 
 # Real dependency. Pinned to the rev inspected in TODO.md (no tags exist upstream).
 tpt-simd-core = { git = "https://github.com/tpt-solutions/tpt-simd", rev = "be4f4c4e9dd8fa60460dcf6aae2afadab5ccd077" }

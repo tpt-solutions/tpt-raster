@@ -4,6 +4,16 @@
 
 Pre-1.0. The API may change.
 
+### Changed
+- Stub crates removed. `tpt-colour`, `tpt-canvas` and `tpt-testkit` are real sibling crates.
+  Local geometry and colour helpers live in `geometry` and `colour`, and the crate depends on
+  `tpt-colour` for sRGB transfer functions.
+- `Surface` implements `tpt_canvas::CanvasBackend`, replacing the stub `RasterBackend` trait.
+  Stroke, glyph, image, blurred fill, clear, clip, blend and non-opaque layer operations are
+  counted by `Surface::unsupported()` and skipped. Gradients other than two-stop sRGB pad gradients
+  are counted the same way.
+- `Rng::below` now takes and returns `usize` (the real `tpt-testkit` signature).
+
 ### Added
 - `RasterBackend` trait in the `tpt-canvas` stub, implemented for `Surface` in `tpt-raster`, so
   paths and paints from `tpt-canvas` can be drawn through a backend.

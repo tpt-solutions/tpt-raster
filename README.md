@@ -45,8 +45,11 @@ RUSTFLAGS="-C target-cpu=x86-64-v3" cargo test -p tpt-raster --features simd --r
 cargo test -p tpt-raster --test rasterize -- --ignored
 ```
 
-The `tpt-color`, `tpt-canvas` and `tpt-testkit` crates in `stubs/` are local stand-ins with the
-APIs the spec names. They will be replaced by the real crates.
+The colour, vector and test crates are the real sibling crates, path-pinned in the workspace
+manifest: `tpt-colour` (colour spaces and transfer functions), `tpt-canvas` (paths, paints, the
+`CanvasBackend` trait) and `tpt-testkit` (dev-dependency only, `fuzz` feature). `tpt-raster` owns
+rasterisation: `Surface` implements `CanvasBackend`, and operations it cannot draw yet are counted
+by `Surface::unsupported()` rather than drawn wrong.
 
 ## Licence
 

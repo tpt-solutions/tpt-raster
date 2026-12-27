@@ -2,13 +2,15 @@
 
 #![cfg(feature = "simd")]
 
-use tpt_color::{ColorSpaceId, premultiply, unpremultiply};
 use tpt_raster::Surface;
+use tpt_raster::colour::{ColorSpaceId, premultiply, unpremultiply};
 
 use tpt_raster::composite::{BlendMode, SourceOver, composite_surface};
 use tpt_raster::pixel::{Gray8, PixelFormat, Rgba8, Rgba16F, Rgba32F};
 use tpt_raster::round::{round_to_u8, unit_to_u8};
 use tpt_raster::simd::{round_to_u8_x8, unit_to_u8_x8};
+mod common;
+use common::RngExt;
 use tpt_testkit::fuzz::Rng;
 
 const SPECIALS: [f32; 16] = [
@@ -227,7 +229,7 @@ fn simd_composite_matches_reference_mixed_formats() {
 /// Best of `rounds` timings, to reduce noise from other load on the machine.
 fn best_of(rounds: u32, iters: u32, mut f: impl FnMut()) -> std::time::Duration {
     (0..rounds)
-        .map(|_| tpt_testkit::bench::time_iters(iters, &mut f))
+        .map(|_| common::time_iters(iters, &mut f))
         .min()
         .unwrap()
 }
@@ -306,9 +308,9 @@ fn convolve_plane_simd_matches_reference_bit_for_bit() {
     use tpt_raster::simd::convolve_plane_x8;
     let mut rng = Rng::new(555);
     for case in 0..300 {
-        let w = 1 + rng.below(40) as usize;
-        let h = 1 + rng.below(12) as usize;
-        let taps = [1usize, 3, 5, 9, 15][rng.below(5) as usize];
+        let w = 1 + rng.below(40);
+        let h = 1 + rng.below(12);
+        let taps = [1usize, 3, 5, 9, 15][rng.below(5)];
         let k: Vec<f32> = (0..taps)
             .map(|_| rng.below(2001) as f32 / 1000.0 - 0.5)
             .collect();
@@ -355,7 +357,7 @@ fn bench_gaussian_blur_simd_vs_scalar() {
     let best = (0..3)
         .map(|_| {
             let mut t = s.clone_pixels();
-            tpt_testkit::bench::time_iters(1, || gaussian_blur(&mut t, 4.0))
+            common::time_iters(1, || gaussian_blur(&mut t, 4.0))
         })
         .min()
         .unwrap();
@@ -412,7 +414,7 @@ fn best(rounds: u32, mut f: impl FnMut()) -> std::time::Duration {
 #[test]
 #[ignore = "profiling: run in release with --nocapture"]
 fn profile_blur_stages() {
-    use tpt_color::{premultiply, unpremultiply};
+    use tpt_raster::colour::{premultiply, unpremultiply};
     use tpt_raster::simd::convolve_plane_x8;
     let mut rng = Rng::new(4);
     let (w, h) = (1024u32, 1024u32);

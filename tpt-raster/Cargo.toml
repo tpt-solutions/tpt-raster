@@ -19,7 +19,7 @@ scalar-fallback = []
 
 [dependencies]
 libm.workspace = true
-tpt-color.workspace = true
+tpt-colour.workspace = true
 tpt-canvas.workspace = true
 tpt-simd-core = { workspace = true, optional = true }
 tpt-simd-rounding = { workspace = true, optional = true }

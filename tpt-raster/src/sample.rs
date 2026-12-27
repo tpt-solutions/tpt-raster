@@ -10,8 +10,8 @@
 
 use alloc::{vec, vec::Vec};
 
-use tpt_canvas::Affine2;
-use tpt_color::{convert_premultiplied, premultiply, unpremultiply};
+use crate::colour::{convert_premultiplied, premultiply, unpremultiply};
+use crate::geometry::Affine2;
 
 use crate::composite::{BlendMode, SourceOver};
 use crate::pixel::PixelFormat;

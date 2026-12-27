@@ -13,7 +13,7 @@
 use alloc::{vec, vec::Vec};
 use core::f32::consts::PI;
 
-use tpt_color::{premultiply, unpremultiply};
+use crate::colour::{premultiply, unpremultiply};
 
 use crate::pixel::PixelFormat;
 use crate::surface::Surface;

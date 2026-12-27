@@ -10,7 +10,7 @@
 use alloc::{vec, vec::Vec};
 use core::fmt;
 
-use tpt_color::ColorSpaceId;
+use crate::colour::ColorSpaceId;
 
 use crate::pixel::PixelFormat;
 
@@ -88,6 +88,7 @@ pub struct Surface<'a, P: PixelFormat> {
     height: u32,
     stride: u32,
     color_space: ColorSpaceId,
+    pub(crate) canvas: crate::canvas::CanvasState,
 }
 
 /// Number of storage elements needed to hold `height` rows of `width` pixels at `stride`.
@@ -114,6 +115,7 @@ impl<'a, P: PixelFormat> Surface<'a, P> {
             height,
             stride: width,
             color_space,
+            canvas: Default::default(),
         })
     }
 
@@ -143,6 +145,7 @@ impl<'a, P: PixelFormat> Surface<'a, P> {
             height,
             stride,
             color_space,
+            canvas: Default::default(),
         })
     }
 

@@ -1,11 +1,12 @@
 //! Renders the spec §4 pipeline (a blurred translucent card over a background) and prints it as
 //! ASCII luminance. Run with `cargo run -p tpt-raster --example pipeline`.
 
-use tpt_canvas::{Affine2, FillRule, FlattenedPath, Paint};
-use tpt_color::ColorSpaceId;
+use tpt_canvas::FillRule;
 use tpt_raster::Surface;
+use tpt_raster::colour::ColorSpaceId;
 use tpt_raster::composite::{SourceOver, composite_surface};
 use tpt_raster::filter::gaussian_blur;
+use tpt_raster::geometry::{Affine2, FlattenedPath, Paint};
 use tpt_raster::pixel::{Rgba8, Rgba16F};
 use tpt_raster::rasterize::rasterize_path;
 

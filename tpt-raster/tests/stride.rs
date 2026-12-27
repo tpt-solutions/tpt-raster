@@ -1,14 +1,17 @@
 //! Stride fuzzing. Padding between rows must never be read into results or written to, and a
 //! strided surface must give the same pixels as a tightly packed copy of it.
 
-use tpt_canvas::{Affine2, FillRule, FlattenedPath, Paint};
-use tpt_color::ColorSpaceId;
+use tpt_canvas::FillRule;
 use tpt_raster::Surface;
+use tpt_raster::colour::ColorSpaceId;
 use tpt_raster::composite::{SourceOver, composite_surface};
 use tpt_raster::filter::{apply_color_matrix, gaussian_blur, hue_rotate, open, sharpen};
+use tpt_raster::geometry::{Affine2, FlattenedPath, Paint};
 use tpt_raster::pixel::{Rgba8, Rgba32F};
 use tpt_raster::rasterize::rasterize_path;
 use tpt_raster::sample::{EdgeMode, Interp, draw_image};
+mod common;
+use common::RngExt;
 use tpt_testkit::fuzz::Rng;
 
 /// Fills padding cells before a test, so any stray write shows up as a changed value.
@@ -46,8 +49,8 @@ fn random_f32(rng: &mut Rng, w: u32, h: u32, stride: u32) -> Vec<[f32; 4]> {
     let mut buf = vec![PAD_F32; len];
     for y in 0..h {
         for x in 0..w {
-            let a = rng.below(1001) as f32 / 1000.0;
-            let mut c = || rng.below(1001) as f32 / 1000.0 * a;
+            let a = rng.below_u64(1001) as f32 / 1000.0;
+            let mut c = || rng.below_u64(1001) as f32 / 1000.0 * a;
             buf[(y * stride + x) as usize] = [c(), c(), c(), a];
         }
     }
@@ -63,7 +66,7 @@ fn random_u8(rng: &mut Rng, w: u32, h: u32, stride: u32) -> Vec<[u8; 4]> {
     let mut buf = vec![PAD_U8; len];
     for y in 0..h {
         for x in 0..w {
-            buf[(y * stride + x) as usize] = [0, 1, 2, 3].map(|_| rng.below(256) as u8);
+            buf[(y * stride + x) as usize] = [0, 1, 2, 3].map(|_| rng.below_u64(256) as u8);
         }
     }
     buf
@@ -71,9 +74,9 @@ fn random_u8(rng: &mut Rng, w: u32, h: u32, stride: u32) -> Vec<[u8; 4]> {
 
 /// Random width, height and stride, with stride ≥ width and often more padding.
 fn geometry(rng: &mut Rng) -> (u32, u32, u32) {
-    let w = 1 + rng.below(12) as u32;
-    let h = 1 + rng.below(8) as u32;
-    (w, h, w + rng.below(9) as u32)
+    let w = 1 + rng.below_u64(12) as u32;
+    let h = 1 + rng.below_u64(8) as u32;
+    (w, h, w + rng.below_u64(9) as u32)
 }
 
 #[test]
@@ -81,7 +84,7 @@ fn composite_respects_stride_and_leaves_padding_alone() {
     let mut rng = Rng::new(11);
     for case in 0..200 {
         let (w, h, sd) = geometry(&mut rng);
-        let ss = w + rng.below(5) as u32;
+        let ss = w + rng.below_u64(5) as u32;
         let mut dst = random_f32(&mut rng, w, h, sd);
         let mut src = random_f32(&mut rng, w, h, ss);
         let dst_pad = pad_indices(w, h, sd);
@@ -166,7 +169,7 @@ fn filters_respect_stride_and_leaves_padding_alone() {
     let mut rng = Rng::new(22);
     for case in 0..120 {
         let (w, h, sd) = geometry(&mut rng);
-        let op = rng.below(4);
+        let op = rng.below_u64(4);
         let mut buf = random_f32(&mut rng, w, h, sd);
         let mut packed = unpadded(&buf, w, h, sd);
         let pad = pad_indices(w, h, sd);
@@ -211,7 +214,10 @@ fn rasterize_and_draw_respect_stride() {
         // Rasterize a triangle into a strided surface.
         let mut buf = random_f32(&mut rng, w, h, sd);
         let pad_before: Vec<_> = pad.iter().map(|&i| buf[i]).collect();
-        let (x0, y0) = (rng.below(w as u64) as f32, rng.below(h as u64) as f32);
+        let (x0, y0) = (
+            rng.below_u64(w as u64) as f32,
+            rng.below_u64(h as u64) as f32,
+        );
         let mut path = FlattenedPath::new();
         path.push_contour(vec![[x0, y0], [w as f32, y0], [x0, h as f32]]);
         {

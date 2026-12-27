@@ -3,11 +3,12 @@
 //! Allocate an Rgba16F intermediate, rasterize a translucent shape into it, blur it, and
 //! composite it onto an Rgba8 screen surface with SourceOver.
 
-use tpt_canvas::{Affine2, FillRule, FlattenedPath, Paint};
-use tpt_color::ColorSpaceId;
+use tpt_canvas::FillRule;
 use tpt_raster::Surface;
+use tpt_raster::colour::ColorSpaceId;
 use tpt_raster::composite::{SourceOver, composite_surface};
 use tpt_raster::filter::gaussian_blur;
+use tpt_raster::geometry::{Affine2, FlattenedPath, Paint};
 use tpt_raster::pixel::{PixelFormat, Rgba8, Rgba16F};
 use tpt_raster::rasterize::rasterize_path;
 

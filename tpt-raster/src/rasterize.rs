@@ -16,8 +16,9 @@
 
 use alloc::{vec, vec::Vec};
 
-use tpt_canvas::{Affine2, FillRule, FlattenedPath, Paint};
-use tpt_color::{premultiply, unpremultiply};
+use crate::colour::{premultiply, unpremultiply};
+use crate::geometry::{Affine2, FlattenedPath, Paint};
+use tpt_canvas::FillRule;
 
 use crate::composite::{BlendMode, SourceOver};
 use crate::pixel::PixelFormat;

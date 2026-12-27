@@ -1,12 +1,15 @@
 //! Path rasterization tests: coverage values, fill rules, clipping, robustness and paints.
 
-use tpt_canvas::{Affine2, FillRule, FlattenedPath, Paint};
-use tpt_color::ColorSpaceId;
+use common::RngExt;
+use tpt_canvas::FillRule;
 use tpt_raster::Surface;
+use tpt_raster::colour::ColorSpaceId;
+use tpt_raster::geometry::{Affine2, FlattenedPath, Paint};
 use tpt_raster::pixel::{Rgba8, Rgba32F};
 use tpt_raster::rasterize::{coverage_mask, rasterize_path};
 use tpt_testkit::fuzz::Rng;
-use tpt_testkit::golden::assert_bytes_eq;
+mod common;
+use common::assert_bytes_eq;
 
 const EPS: f32 = 1e-5;
 
@@ -86,7 +89,7 @@ fn random_simple_polygons_conserve_area() {
     // the shoelace area. Coordinates stay inside the surface.
     let mut rng = Rng::new(0xC0FFEE);
     for case in 0..300 {
-        let n = 3 + rng.below(12) as usize;
+        let n = 3 + rng.below(12);
         let mut pts = Vec::with_capacity(n);
         for k in 0..n {
             let angle = std::f32::consts::TAU * (k as f32) / (n as f32);
@@ -219,7 +222,7 @@ fn fuzz_random_paths_never_panic_and_stay_in_range() {
         let h = rng.below(12) as u32;
         let mut contours = Vec::new();
         for _ in 0..(1 + rng.below(4)) {
-            let n = rng.below(7) as usize;
+            let n = rng.below(7);
             let c: Vec<[f32; 2]> = (0..n)
                 .map(|_| {
                     // Mix ordinary values, huge values, NaN and infinity.
@@ -405,7 +408,7 @@ fn long_fuzz_random_paths_never_panic() {
     for _ in 0..2_000_000 {
         let w = rng.below(24) as u32;
         let h = rng.below(24) as u32;
-        let n = rng.below(9) as usize;
+        let n = rng.below(9);
         let pts: Vec<[f32; 2]> = (0..n)
             .map(|_| [rng.next_f32_bits(), rng.next_f32_bits()])
             .collect();

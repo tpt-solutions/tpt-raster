@@ -1,37 +1,61 @@
-//! `tpt-canvas::RasterBackend` on `Surface`: a backend-generic caller produces the same pixels
+//! `tpt_canvas::CanvasBackend` on `Surface`: a backend-generic caller produces the same pixels
 //! as calling `rasterize_path` directly, through both static and `dyn` dispatch.
 
-use tpt_canvas::{Affine2, FillRule, FlattenedPath, Paint, RasterBackend};
-use tpt_color::ColorSpaceId;
+use tpt_canvas::color::{Color, ColorSpace, Stop};
+use tpt_canvas::path::PathBuilder;
+use tpt_canvas::style::{BlendMode, FillRule, Paint, SpreadMode};
+use tpt_canvas::{Affine2 as CanvasAffine2, CanvasBackend, Vec2};
 use tpt_raster::Surface;
+use tpt_raster::colour::ColorSpaceId;
+use tpt_raster::geometry::{Affine2, FlattenedPath, Paint as DevicePaint};
 use tpt_raster::pixel::{Rgba8, Rgba32F};
 use tpt_raster::rasterize::rasterize_path;
 
 /// Draws two overlapping shapes through the trait alone, as tpt-canvas would.
-fn draw_scene<B: RasterBackend + ?Sized>(backend: &mut B) -> Result<(), B::Error> {
-    let mut square = FlattenedPath::new();
-    square.push_contour(vec![[1.0, 1.0], [7.0, 1.0], [7.0, 7.0], [1.0, 7.0]]);
-    let mut tri = FlattenedPath::new();
-    tri.push_contour(vec![[4.0, 0.5], [9.5, 9.5], [0.5, 9.5]]);
+fn draw_scene<B: CanvasBackend + ?Sized>(backend: &mut B) {
+    let mut sq = PathBuilder::new();
+    sq.rect(1.0, 1.0, 6.0, 6.0);
+    let square = sq.build();
+    let mut tr = PathBuilder::new();
+    tr.move_to(4.0, 0.5);
+    tr.line_to(9.5, 9.5);
+    tr.line_to(0.5, 9.5);
+    tr.close();
+    let tri = tr.build();
+
     backend.fill_path(
         &square,
-        &Affine2::IDENTITY,
+        &Paint::Solid(Color::rgba(1.0, 0.0, 0.0, 0.6)),
         FillRule::NonZero,
-        &Paint::Solid([1.0, 0.0, 0.0, 0.6]),
-    )?;
+    );
     backend.fill_path(
         &tri,
-        &Affine2::IDENTITY,
-        FillRule::EvenOdd,
-        &Paint::Linear {
-            start: [0.0, 0.0],
-            end: [10.0, 0.0],
-            from: [0.0, 0.0, 1.0, 1.0],
-            to: [0.0, 1.0, 0.0, 0.5],
+        &Paint::LinearGradient {
+            start: Vec2 { x: 0.0, y: 0.0 },
+            end: Vec2 { x: 10.0, y: 0.0 },
+            stops: vec![
+                Stop {
+                    offset: 0.0,
+                    color: Color::rgba(0.0, 0.0, 1.0, 1.0),
+                },
+                Stop {
+                    offset: 1.0,
+                    color: Color::rgba(0.0, 1.0, 0.0, 0.5),
+                },
+            ],
+            spread: SpreadMode::Pad,
+            space: ColorSpace::Srgb,
         },
-    )
+        FillRule::EvenOdd,
+    );
 }
 
+/// The pixel at `(x, y)` of an 8-pixel-wide surface.
+fn px(s: &Surface<'_, Rgba8>, x: u32, y: u32) -> [u8; 4] {
+    s.as_slice()[(y * 8 + x) as usize]
+}
+
+/// The same scene rasterized directly, with the device-space types.
 fn direct<P: tpt_raster::pixel::PixelFormat>() -> Surface<'static, P> {
     let mut s = Surface::<P>::new(10, 10, ColorSpaceId::Srgb).unwrap();
     let mut square = FlattenedPath::new();
@@ -43,7 +67,7 @@ fn direct<P: tpt_raster::pixel::PixelFormat>() -> Surface<'static, P> {
         &square,
         &Affine2::IDENTITY,
         FillRule::NonZero,
-        &Paint::Solid([1.0, 0.0, 0.0, 0.6]),
+        &DevicePaint::Solid([1.0, 0.0, 0.0, 0.6]),
     )
     .unwrap();
     rasterize_path(
@@ -51,7 +75,7 @@ fn direct<P: tpt_raster::pixel::PixelFormat>() -> Surface<'static, P> {
         &tri,
         &Affine2::IDENTITY,
         FillRule::EvenOdd,
-        &Paint::Linear {
+        &DevicePaint::Linear {
             start: [0.0, 0.0],
             end: [10.0, 0.0],
             from: [0.0, 0.0, 1.0, 1.0],
@@ -65,22 +89,23 @@ fn direct<P: tpt_raster::pixel::PixelFormat>() -> Surface<'static, P> {
 #[test]
 fn backend_generic_draw_matches_direct_rasterize_rgba8() {
     let mut s = Surface::<Rgba8>::new(10, 10, ColorSpaceId::Srgb).unwrap();
-    draw_scene(&mut s).unwrap();
+    draw_scene(&mut s);
     assert_eq!(s.as_slice(), direct::<Rgba8>().as_slice());
+    assert_eq!(s.unsupported(), 0);
 }
 
 #[test]
 fn backend_generic_draw_matches_direct_rasterize_rgba32f() {
     let mut s = Surface::<Rgba32F>::new(10, 10, ColorSpaceId::Srgb).unwrap();
-    draw_scene(&mut s).unwrap();
+    draw_scene(&mut s);
     assert_eq!(s.as_slice(), direct::<Rgba32F>().as_slice());
 }
 
 #[test]
 fn dyn_dispatch_draws_the_same_pixels() {
     let mut s = Surface::<Rgba8>::new(10, 10, ColorSpaceId::Srgb).unwrap();
-    let backend: &mut dyn RasterBackend<Error = tpt_raster::SurfaceError> = &mut s;
-    draw_scene(backend).unwrap();
+    let backend: &mut dyn CanvasBackend = &mut s;
+    draw_scene(backend);
     assert_eq!(s.as_slice(), direct::<Rgba8>().as_slice());
 }
 
@@ -89,12 +114,110 @@ fn non_finite_path_is_ignored_not_an_error() {
     let mut s = Surface::<Rgba8>::new(4, 4, ColorSpaceId::Srgb).unwrap();
     let mut bad = FlattenedPath::new();
     bad.push_contour(vec![[f32::NAN, 0.0], [2.0, f32::INFINITY], [1.0, 3.0]]);
-    s.fill_path(
+    rasterize_path(
+        &mut s,
         &bad,
         &Affine2::IDENTITY,
         FillRule::NonZero,
-        &Paint::Solid([1.0; 4]),
+        &DevicePaint::Solid([1.0; 4]),
     )
     .unwrap();
     assert!(s.as_slice().iter().all(|p| *p == [0u8; 4]));
+}
+
+#[test]
+fn transform_stack_applies_and_pops() {
+    // A 2x translation pushed then popped: the square lands at x 2..4 while pushed,
+    // and at its original place afterwards.
+    let mut sq = PathBuilder::new();
+    sq.rect(0.0, 0.0, 2.0, 2.0);
+    let square = sq.build();
+    let paint = Paint::Solid(Color::rgba(1.0, 1.0, 1.0, 1.0));
+
+    let mut s = Surface::<Rgba8>::new(8, 4, ColorSpaceId::Srgb).unwrap();
+    s.push_transform(&CanvasAffine2 {
+        a: 1.0,
+        b: 0.0,
+        c: 0.0,
+        d: 1.0,
+        e: 4.0,
+        f: 0.0,
+    });
+    s.fill_path(&square, &paint, FillRule::NonZero);
+    s.pop_transform();
+    s.fill_path(&square, &paint, FillRule::NonZero);
+
+    assert_eq!(s.unsupported(), 0);
+    assert_eq!(px(&s, 5, 1), [255, 255, 255, 255], "translated fill");
+    assert_eq!(px(&s, 0, 0), [255, 255, 255, 255], "fill after pop");
+    assert_eq!(px(&s, 1, 0), [255, 255, 255, 255]);
+    assert_eq!(px(&s, 2, 0), [0, 0, 0, 0], "gap between the two fills");
+}
+
+#[test]
+fn undrawable_operations_are_counted_and_skipped() {
+    let mut sq = PathBuilder::new();
+    sq.rect(0.0, 0.0, 4.0, 4.0);
+    let square = sq.build();
+    let paint = Paint::Solid(Color::rgba(1.0, 0.0, 0.0, 1.0));
+
+    let mut s = Surface::<Rgba8>::new(4, 4, ColorSpaceId::Srgb).unwrap();
+    s.clear_path(&square);
+    s.fill_path_blurred(&square, &paint, FillRule::NonZero, 1.0);
+    s.push_layer(0.5);
+    s.pop_layer();
+    assert_eq!(s.unsupported(), 3);
+    assert!(
+        s.as_slice().iter().all(|p| *p == [0u8; 4]),
+        "nothing was drawn"
+    );
+}
+
+#[test]
+fn fills_under_clip_or_blend_are_counted_not_drawn_wrong() {
+    let mut sq = PathBuilder::new();
+    sq.rect(0.0, 0.0, 4.0, 4.0);
+    let square = sq.build();
+    let paint = Paint::Solid(Color::rgba(1.0, 0.0, 0.0, 1.0));
+
+    let mut s = Surface::<Rgba8>::new(4, 4, ColorSpaceId::Srgb).unwrap();
+    s.push_clip(&square);
+    s.fill_path(&square, &paint, FillRule::NonZero);
+    s.pop_clip();
+    s.set_blend_mode(BlendMode::Multiply);
+    s.fill_path(&square, &paint, FillRule::NonZero);
+    s.set_blend_mode(BlendMode::Normal);
+
+    assert_eq!(s.unsupported(), 3, "clip push plus two blocked fills");
+    assert!(s.as_slice().iter().all(|p| *p == [0u8; 4]));
+}
+
+#[test]
+fn unsupported_gradient_is_counted() {
+    let mut sq = PathBuilder::new();
+    sq.rect(0.0, 0.0, 4.0, 4.0);
+    let square = sq.build();
+    let three_stops = Paint::LinearGradient {
+        start: Vec2 { x: 0.0, y: 0.0 },
+        end: Vec2 { x: 4.0, y: 0.0 },
+        stops: vec![
+            Stop {
+                offset: 0.0,
+                color: Color::BLACK,
+            },
+            Stop {
+                offset: 0.5,
+                color: Color::WHITE,
+            },
+            Stop {
+                offset: 1.0,
+                color: Color::BLACK,
+            },
+        ],
+        spread: SpreadMode::Pad,
+        space: ColorSpace::Srgb,
+    };
+    let mut s = Surface::<Rgba8>::new(4, 4, ColorSpaceId::Srgb).unwrap();
+    s.fill_path(&square, &three_stops, FillRule::NonZero);
+    assert_eq!(s.unsupported(), 1);
 }

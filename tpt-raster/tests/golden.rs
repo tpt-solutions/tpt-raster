@@ -5,17 +5,19 @@
 //! (x86_64, ARM64, macOS, Windows) is what checks that. A changed hash is either an intended
 //! change to the maths, which needs the pin updated, or a bug.
 
-use tpt_canvas::{Affine2, FillRule, FlattenedPath, Paint};
-use tpt_color::ColorSpaceId;
+use tpt_canvas::FillRule;
 use tpt_raster::Surface;
+use tpt_raster::colour::ColorSpaceId;
 use tpt_raster::composite::composite_surface;
 use tpt_raster::filter::{close, gaussian_blur, open};
+use tpt_raster::geometry::{Affine2, FlattenedPath, Paint};
 use tpt_raster::modes::Hue;
 use tpt_raster::pixel::{Rgba8, Rgba32F};
 use tpt_raster::rasterize::rasterize_path;
 use tpt_raster::sample::{EdgeMode, Interp, draw_image, draw_image_mipmapped, mipmap_chain};
 use tpt_testkit::fuzz::Rng;
-use tpt_testkit::golden::assert_bytes_eq;
+mod common;
+use common::assert_bytes_eq;
 
 /// FNV-1a, 64-bit. Small, dependency-free and stable.
 fn fnv1a(bytes: &[u8]) -> u64 {

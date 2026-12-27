@@ -5,7 +5,7 @@
 //! once on write. When the two surfaces use different color spaces, the source is converted
 //! first (premultiplied in, premultiplied out).
 
-use tpt_color::{convert_premultiplied, premultiply, unpremultiply};
+use crate::colour::{convert_premultiplied, premultiply, unpremultiply};
 
 use crate::pixel::PixelFormat;
 use crate::surface::{Surface, SurfaceError};

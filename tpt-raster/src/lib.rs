@@ -14,8 +14,10 @@ extern crate alloc;
 extern crate std;
 
 pub mod canvas;
+pub mod colour;
 pub mod composite;
 pub mod filter;
+pub mod geometry;
 pub mod modes;
 pub mod pixel;
 pub mod rasterize;

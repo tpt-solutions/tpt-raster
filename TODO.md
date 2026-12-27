@@ -4,7 +4,7 @@ Source of truth: [spec.txt](spec.txt)
 
 ## Decisions (from clarifying Q&A)
 - Cargo **workspace**, stable Rust (latest), `no_std + alloc` core
-- `tpt-simd` is real (on GitHub) → git dependency; `tpt-color`, `tpt-canvas`, `tpt-testkit` → **local stub crates** with the APIs named in the spec
+- `tpt-simd` is real (on GitHub) → git dependency. `tpt-colour`, `tpt-canvas`, `tpt-testkit` are real sibling crates, path-pinned (stubs removed, Phase -1)
 - Hand-rolled f16 <-> f32 (no `half` crate)
 - Blend math runs on the surface's values as-is (Canvas 2D parity); conversion only when two surfaces' color spaces differ
 - All pixel math in f32, never f64; final rounding via `round_to_u8()`

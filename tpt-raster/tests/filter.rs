@@ -1,7 +1,7 @@
 //! Filter tests: kernels, blur, convolution, edge detection, colour matrices and morphology.
 
-use tpt_color::ColorSpaceId;
 use tpt_raster::Surface;
+use tpt_raster::colour::ColorSpaceId;
 use tpt_raster::filter::*;
 use tpt_raster::pixel::{Gray8, PixelFormat, Rgba8, Rgba16F, Rgba32F};
 use tpt_testkit::fuzz::Rng;
@@ -329,7 +329,7 @@ fn fuzz_filters_never_panic_and_stay_in_range() {
                 );
             }
         }
-        let sigma = [0.0, 0.5, 2.0, f32::NAN, -3.0, 1.0e6][rng.below(6) as usize];
+        let sigma = [0.0, 0.5, 2.0, f32::NAN, -3.0, 1.0e6][rng.below(6)];
         gaussian_blur(&mut s, sigma);
         sharpen(&mut s, rng.below(5) as f32);
         sobel_edges(&mut s);

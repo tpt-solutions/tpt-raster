@@ -1,5 +1,5 @@
 //! Surface construction, stride, bounds and borrowed-buffer tests.
-use tpt_color::ColorSpaceId;
+use tpt_raster::colour::ColorSpaceId;
 use tpt_raster::pixel::{Rgba8, Rgba32F};
 use tpt_raster::{Surface, SurfaceError};
 

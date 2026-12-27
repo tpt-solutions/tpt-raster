@@ -1,9 +1,10 @@
 //! Porter-Duff compositing tests.
-use tpt_color::ColorSpaceId;
+use tpt_raster::colour::ColorSpaceId;
 use tpt_raster::composite::{SourceOver, composite_surface};
 use tpt_raster::pixel::{Gray8, PixelFormat, Rgba8, Rgba32F};
 use tpt_raster::{Surface, SurfaceError};
-use tpt_testkit::golden::assert_bytes_eq;
+mod common;
+use common::assert_bytes_eq;
 
 const WHITE: Rgba8 = Rgba8 {
     r: 255,

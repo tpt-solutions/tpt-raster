@@ -11,7 +11,7 @@ use alloc::{vec, vec::Vec};
 
 use tpt_simd_core::Simd;
 
-use tpt_color::{premultiply, unpremultiply};
+use crate::colour::{premultiply, unpremultiply};
 
 use crate::pixel::PixelFormat;
 use crate::round::round_to_u8;

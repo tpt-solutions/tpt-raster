@@ -1,8 +1,9 @@
-//! Local stub of `tpt-canvas`: flattened paths, transforms, fill rules and paints.
-#![no_std]
-#![forbid(unsafe_code)]
-
-extern crate alloc;
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! Geometry and paint types the rasterizer consumes.
+//!
+//! These are `tpt-raster`'s own shapes. `tpt-canvas` owns the vector API; the
+//! conversions from its types live in [`crate::canvas`]. Keeping them here means
+//! the pixel code never depends on the vector crate's internal layout.
 
 use alloc::vec::Vec;
 
@@ -10,10 +11,12 @@ use alloc::vec::Vec;
 /// `(a*x + c*y + e, b*x + d*y + f)` (the SVG/Canvas convention).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Affine2 {
+    /// The six matrix entries `[a, b, c, d, e, f]`.
     pub m: [f32; 6],
 }
 
 impl Affine2 {
+    /// The identity transform.
     pub const IDENTITY: Self = Self {
         m: [1.0, 0.0, 0.0, 1.0, 0.0, 0.0],
     };
@@ -24,9 +27,23 @@ impl Affine2 {
         let m = &self.m;
         (m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5])
     }
-}
 
-impl Affine2 {
+    /// `self ∘ other`: applies `other` first, then `self`.
+    pub fn then_apply(&self, other: &Affine2) -> Affine2 {
+        let [a1, b1, c1, d1, e1, f1] = self.m;
+        let [a2, b2, c2, d2, e2, f2] = other.m;
+        Affine2 {
+            m: [
+                a1 * a2 + c1 * b2,
+                b1 * a2 + d1 * b2,
+                a1 * c2 + c1 * d2,
+                b1 * c2 + d1 * d2,
+                a1 * e2 + c1 * f2 + e1,
+                b1 * e2 + d1 * f2 + f1,
+            ],
+        }
+    }
+
     /// The inverse transform, or `None` if the matrix is singular or non-finite.
     pub fn invert(&self) -> Option<Self> {
         let [a, b, c, d, e, f] = self.m;
@@ -56,57 +73,57 @@ impl Default for Affine2 {
     }
 }
 
-/// Winding rule used to decide which areas of a path are inside.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum FillRule {
-    #[default]
-    NonZero,
-    EvenOdd,
-}
-
 /// A path reduced to closed polylines. Curves are assumed to be flattened already.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct FlattenedPath {
-    /// Each inner vector is one closed contour.
+    /// Each inner vector is one contour. The rasterizer closes every contour.
     pub contours: Vec<Vec<[f32; 2]>>,
 }
 
 impl FlattenedPath {
+    /// An empty path.
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// Adds one closed contour. Contours with fewer than 2 points are kept
-    /// as-is; the rasterizer is responsible for ignoring degenerate ones.
+    /// Adds one contour. Contours with fewer than 2 points are kept as-is; the
+    /// rasterizer ignores degenerate ones.
     pub fn push_contour(&mut self, points: Vec<[f32; 2]>) {
         self.contours.push(points);
     }
 }
 
 /// Paint used to fill a path. Colors are straight `[r, g, b, a]` in `0.0..=1.0`.
-/// Patterns (surface-backed) arrive with the real `tpt-canvas`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Paint {
     /// One color everywhere.
     Solid([f32; 4]),
     /// Blends `from` at `start` to `to` at `end`. Positions outside the segment clamp to the ends.
     Linear {
+        /// Gradient start, in device space.
         start: [f32; 2],
+        /// Gradient end, in device space.
         end: [f32; 2],
+        /// Colour at `start`.
         from: [f32; 4],
+        /// Colour at `end`.
         to: [f32; 4],
     },
     /// Blends `from` at `center` to `to` at distance `radius`. Beyond the radius clamps to `to`.
     Radial {
+        /// Circle centre, in device space.
         center: [f32; 2],
+        /// Circle radius, in device space.
         radius: f32,
+        /// Colour at the centre.
         from: [f32; 4],
+        /// Colour at and beyond the radius.
         to: [f32; 4],
     },
 }
 
 impl Paint {
-    /// Straight color at a point. Gradient evaluation is plain f32 with a fixed operation order.
+    /// Straight colour at a point. Gradient evaluation is plain f32 with a fixed operation order.
     pub fn color_at(&self, x: f32, y: f32) -> [f32; 4] {
         match *self {
             Paint::Solid(c) => c,
@@ -143,28 +160,9 @@ impl Paint {
     }
 }
 
-/// Linear interpolation between two colors, with `t` clamped to `0.0..=1.0`.
-/// A NaN `t` maps to the `from` color.
+/// Linear interpolation between two colours, with `t` clamped to `0.0..=1.0`.
+/// A NaN `t` maps to the `from` colour.
 fn lerp(from: [f32; 4], to: [f32; 4], t: f32) -> [f32; 4] {
     let t = if t.is_nan() { 0.0 } else { t.clamp(0.0, 1.0) };
     [0, 1, 2, 3].map(|i| from[i] + (to[i] - from[i]) * t)
-}
-
-/// The seam between vector math and pixels.
-///
-/// `tpt-canvas` builds paths and resolves styles. A backend turns them into pixels. The
-/// spec puts this trait in `tpt-canvas` and the pixel work in `tpt-raster`. This stub keeps
-/// that shape, so backends can be written and tested before the real crate exists.
-pub trait RasterBackend {
-    /// Error reported by the backend.
-    type Error;
-
-    /// Fills `path` (transformed by `transform`) with `paint` under `rule`.
-    fn fill_path(
-        &mut self,
-        path: &FlattenedPath,
-        transform: &Affine2,
-        rule: FillRule,
-        paint: &Paint,
-    ) -> Result<(), Self::Error>;
 }
