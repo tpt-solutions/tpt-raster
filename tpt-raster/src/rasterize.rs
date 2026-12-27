@@ -199,6 +199,52 @@ pub fn fill_mask<P: PixelFormat>(
     Ok(())
 }
 
+/// Like [`fill_mask`], but composites with `mode` from `tpt-colour` (CSS compositing: blend, then
+/// source-over alpha). `Normal` uses the same path as [`fill_mask`].
+pub fn fill_mask_blended<P: PixelFormat>(
+    surface: &mut Surface<'_, P>,
+    mask: &Mask,
+    paint: &Paint,
+    mode: tpt_colour::composite::BlendMode,
+) -> Result<(), SurfaceError> {
+    if mode == tpt_colour::composite::BlendMode::Normal {
+        return fill_mask(surface, mask, paint);
+    }
+    if surface.width() != mask.width() || surface.height() != mask.height() {
+        return Err(SurfaceError::DimensionMismatch);
+    }
+    use tpt_colour::composite::{PremultipliedRgba, blend};
+    for y in 0..surface.height() {
+        for x in 0..surface.width() {
+            let cov = mask.get(x, y);
+            if cov <= 0.0 {
+                continue;
+            }
+            let color = paint.color_at(x as f32 + 0.5, y as f32 + 0.5);
+            let src = premultiply(color).map(|c| c * cov);
+            let dst = premultiply(surface.get_pixel(x, y).to_f32());
+            let out = blend(
+                mode,
+                PremultipliedRgba {
+                    r: src[0],
+                    g: src[1],
+                    b: src[2],
+                    a: src[3],
+                },
+                PremultipliedRgba {
+                    r: dst[0],
+                    g: dst[1],
+                    b: dst[2],
+                    a: dst[3],
+                },
+            );
+            let out = unpremultiply([out.r, out.g, out.b, out.a]);
+            surface.set_pixel(x, y, P::from_f32(out));
+        }
+    }
+    Ok(())
+}
+
 /// Rasterizes `path` and composites it onto `surface`.
 pub fn rasterize_path<P: PixelFormat>(
     surface: &mut Surface<'_, P>,

@@ -26,12 +26,31 @@ use crate::colour::unpremultiply;
 use crate::composite::{SourceOver, composite_surface};
 use crate::geometry::{Affine2, FlattenedPath, GradientStop, Paint};
 use crate::pixel::PixelFormat;
-use crate::rasterize::{Mask, coverage_mask, fill_mask};
+use crate::rasterize::{Mask, coverage_mask, fill_mask_blended};
 use crate::sample::{EdgeMode, Interp, sample_premultiplied};
 use crate::surface::{Surface, SurfaceError};
 
 /// Flattening tolerance in device pixels. Converted to user units per transform.
 const FLATTEN_TOLERANCE_DEVICE: f32 = 0.1;
+
+/// The `tpt-colour` blend mode for a canvas blend mode. The names match one to one.
+fn colour_blend(mode: BlendMode) -> tpt_colour::composite::BlendMode {
+    use tpt_colour::composite::BlendMode as C;
+    match mode {
+        BlendMode::Normal => C::Normal,
+        BlendMode::Multiply => C::Multiply,
+        BlendMode::Screen => C::Screen,
+        BlendMode::Overlay => C::Overlay,
+        BlendMode::Darken => C::Darken,
+        BlendMode::Lighten => C::Lighten,
+        BlendMode::Difference => C::Difference,
+        BlendMode::Exclusion => C::Exclusion,
+        BlendMode::Hue => C::Hue,
+        BlendMode::Saturation => C::Saturation,
+        BlendMode::Color => C::Color,
+        BlendMode::Luminosity => C::Luminosity,
+    }
+}
 
 /// One open layer: an offscreen surface composited onto its parent on pop.
 struct Layer<P: PixelFormat> {
@@ -71,8 +90,10 @@ impl<P: PixelFormat> Default for CanvasState<P> {
 }
 
 impl<P: PixelFormat> CanvasState<P> {
-    /// Whether a fill or stroke drawn now needs blend support this backend lacks.
-    fn blend_blocked(&self) -> bool {
+    /// Whether drawing with the current blend mode is unsupported. Blend modes apply to fills
+    /// and strokes only; images are drawn with source-over, so a non-normal mode cannot be
+    /// honoured for them.
+    fn image_blocked(&self) -> bool {
         self.blend != BlendMode::Normal
     }
 }
@@ -218,21 +239,20 @@ fn flatten_for(path: &Path, ctm: &Affine2) -> FlattenedPath {
     out
 }
 
-/// Rasterizes `path` (user space, through `ctm`) and paints it into `target`,
-/// restricted to `clip` when one is set.
-fn fill_into<P: PixelFormat>(
-    target: &mut Surface<'_, P>,
-    path: &FlattenedPath,
-    ctm: &Affine2,
-    rule: FillRule,
-    paint: &Paint,
-    clip: Option<&Mask>,
-) -> Result<(), SurfaceError> {
-    let mut mask = coverage_mask(target.width(), target.height(), path, ctm, rule)?;
-    if let Some(clip) = clip {
-        mask.multiply_by(clip)?;
+/// Fades the pixels under `mask` toward transparent: a pixel with coverage `c` keeps `1 - c` of
+/// its premultiplied value. Colour and paint are ignored, as the clear contract requires.
+fn clear_mask<P: PixelFormat>(target: &mut Surface<'_, P>, mask: &Mask) {
+    for y in 0..target.height() {
+        for x in 0..target.width() {
+            let cov = mask.get(x, y).clamp(0.0, 1.0);
+            if cov <= 0.0 {
+                continue;
+            }
+            let keep = 1.0 - cov;
+            let p = premultiply(target.get_pixel(x, y).to_f32()).map(|c| c * keep);
+            target.set_pixel(x, y, P::from_f32(unpremultiply(p)));
+        }
     }
-    fill_mask(target, &mask, paint)
 }
 
 /// Draws `image` (source rectangle `src_rect`, in its own pixels) into `dst_rect` (user space)
@@ -310,22 +330,6 @@ fn draw_image_quad<P: PixelFormat>(
     Ok(())
 }
 
-/// Fades the pixels under `mask` toward transparent: a pixel with coverage `c` keeps `1 - c` of
-/// its premultiplied value. Colour and paint are ignored, as the clear contract requires.
-fn clear_mask<P: PixelFormat>(target: &mut Surface<'_, P>, mask: &Mask) {
-    for y in 0..target.height() {
-        for x in 0..target.width() {
-            let cov = mask.get(x, y).clamp(0.0, 1.0);
-            if cov <= 0.0 {
-                continue;
-            }
-            let keep = 1.0 - cov;
-            let p = premultiply(target.get_pixel(x, y).to_f32()).map(|c| c * keep);
-            target.set_pixel(x, y, P::from_f32(unpremultiply(p)));
-        }
-    }
-}
-
 impl<P: PixelFormat> Surface<'_, P> {
     /// Number of operations skipped because this backend does not draw them yet.
     ///
@@ -365,12 +369,13 @@ impl<P: PixelFormat> Surface<'_, P> {
         if let Some(clip) = self.canvas.clip.clone() {
             mask.multiply_by(&clip)?;
         }
+        let mode = colour_blend(self.canvas.blend);
         match self.canvas.layers.last_mut() {
             Some(layer) => match layer.surface.as_mut() {
-                Some(surface) => fill_mask(surface, &mask, paint),
+                Some(surface) => fill_mask_blended(surface, &mask, paint, mode),
                 None => Err(SurfaceError::SizeOverflow),
             },
-            None => fill_mask(self, &mask, paint),
+            None => fill_mask_blended(self, &mask, paint, mode),
         }
     }
 
@@ -396,17 +401,12 @@ impl<P: PixelFormat> Surface<'_, P> {
     }
 
     /// Paints `path` (user space) with `paint` under `rule`, into the innermost open layer
-    /// or into this surface, clipped to the current clip.
+    /// or this surface, clipped and blended as the state says.
     fn draw_fill(&mut self, path: &FlattenedPath, paint: &Paint, rule: FillRule) {
         let ctm = self.canvas.ctm;
-        let clip = self.canvas.clip.clone();
-        let result = match self.canvas.layers.last_mut() {
-            Some(layer) => match layer.surface.as_mut() {
-                Some(surface) => fill_into(surface, path, &ctm, rule, paint, clip.as_deref()),
-                None => Err(SurfaceError::SizeOverflow),
-            },
-            None => fill_into(self, path, &ctm, rule, paint, clip.as_deref()),
-        };
+        let (w, h) = (self.width(), self.height());
+        let result =
+            coverage_mask(w, h, path, &ctm, rule).and_then(|mask| self.draw_mask_fill(mask, paint));
         if result.is_err() {
             self.count_failed();
         }
@@ -415,10 +415,6 @@ impl<P: PixelFormat> Surface<'_, P> {
 
 impl<P: PixelFormat> CanvasBackend for Surface<'_, P> {
     fn fill_path(&mut self, path: &Path, paint: &CanvasPaint, rule: FillRule) {
-        if self.canvas.blend_blocked() {
-            self.count_unsupported();
-            return;
-        }
         let ctm = self.canvas.ctm;
         let mut stops = Vec::new();
         let Some(device_paint) = to_device_paint(paint, &ctm, &mut stops) else {
@@ -430,10 +426,6 @@ impl<P: PixelFormat> CanvasBackend for Surface<'_, P> {
     }
 
     fn stroke_path(&mut self, path: &Path, paint: &CanvasPaint, style: &StrokeStyle) {
-        if self.canvas.blend_blocked() {
-            self.count_unsupported();
-            return;
-        }
         let ctm = self.canvas.ctm;
         let mut stops = Vec::new();
         let Some(device_paint) = to_device_paint(paint, &ctm, &mut stops) else {
@@ -457,7 +449,7 @@ impl<P: PixelFormat> CanvasBackend for Surface<'_, P> {
     }
 
     fn draw_image(&mut self, image: &ImageRef, src_rect: Rect, dst_rect: Rect) {
-        if self.canvas.blend_blocked() {
+        if self.canvas.image_blocked() {
             self.count_unsupported();
             return;
         }
@@ -518,10 +510,6 @@ impl<P: PixelFormat> CanvasBackend for Surface<'_, P> {
     }
 
     fn fill_path_blurred(&mut self, path: &Path, paint: &CanvasPaint, rule: FillRule, sigma: f32) {
-        if self.canvas.blend_blocked() {
-            self.count_unsupported();
-            return;
-        }
         let ctm = self.canvas.ctm;
         let mut stops = Vec::new();
         let Some(device_paint) = to_device_paint(paint, &ctm, &mut stops) else {

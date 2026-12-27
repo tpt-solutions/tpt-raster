@@ -265,21 +265,66 @@ fn blurred_fill_fades_out_from_the_centre() {
     assert!(far <= 2, "far corner {far} should be near zero");
 }
 
+fn blue_4x4() -> Surface<'static, Rgba8> {
+    let mut sq = PathBuilder::new();
+    sq.rect(0.0, 0.0, 4.0, 4.0);
+    let mut s = Surface::<Rgba8>::new(4, 4, ColorSpaceId::Srgb).unwrap();
+    s.fill_path(
+        &sq.build(),
+        &Paint::Solid(Color::rgba(0.0, 0.0, 1.0, 1.0)),
+        FillRule::NonZero,
+    );
+    s
+}
+
 #[test]
-fn blend_modes_are_counted_and_skipped() {
+fn multiply_blend_multiplies_source_and_backdrop() {
     let mut sq = PathBuilder::new();
     sq.rect(0.0, 0.0, 4.0, 4.0);
     let square = sq.build();
-    let paint = Paint::Solid(Color::rgba(1.0, 0.0, 0.0, 1.0));
+    let red = Paint::Solid(Color::rgba(1.0, 0.0, 0.0, 1.0));
 
-    let mut s = Surface::<Rgba8>::new(4, 4, ColorSpaceId::Srgb).unwrap();
-    s.fill_path(&square, &paint, FillRule::NonZero);
+    // Red times blue is black.
+    let mut s = blue_4x4();
     s.set_blend_mode(BlendMode::Multiply);
-    s.fill_path(&square, &paint, FillRule::NonZero);
+    s.fill_path(&square, &red, FillRule::NonZero);
     s.set_blend_mode(BlendMode::Normal);
 
-    assert_eq!(s.unsupported(), 1, "only the Multiply fill is skipped");
-    assert_eq!(px(&s, 0, 0), [255, 0, 0, 255], "the Normal fill drew");
+    assert_eq!(s.unsupported(), 0);
+    assert_eq!(px(&s, 1, 1), [0, 0, 0, 255]);
+}
+
+#[test]
+fn screen_blend_lightens_source_and_backdrop() {
+    let mut sq = PathBuilder::new();
+    sq.rect(0.0, 0.0, 4.0, 4.0);
+    let square = sq.build();
+    let red = Paint::Solid(Color::rgba(1.0, 0.0, 0.0, 1.0));
+
+    // Screen of red over blue is magenta.
+    let mut s = blue_4x4();
+    s.set_blend_mode(BlendMode::Screen);
+    s.fill_path(&square, &red, FillRule::NonZero);
+    s.set_blend_mode(BlendMode::Normal);
+
+    assert_eq!(s.unsupported(), 0);
+    assert_eq!(px(&s, 1, 1), [255, 0, 255, 255]);
+}
+
+#[test]
+fn images_in_a_non_normal_blend_mode_are_counted() {
+    let mut s = Surface::<Rgba8>::new(4, 1, ColorSpaceId::Srgb).unwrap();
+    s.add_image(ImageId(1), red_blue_image());
+    s.set_blend_mode(BlendMode::Multiply);
+    s.draw_image(
+        &image_ref(1),
+        Rect::new(0.0, 0.0, 2.0, 1.0),
+        Rect::new(0.0, 0.0, 2.0, 1.0),
+    );
+    s.set_blend_mode(BlendMode::Normal);
+
+    assert_eq!(s.unsupported(), 1);
+    assert!(s.as_slice().iter().all(|p| *p == [0u8; 4]));
 }
 
 #[test]

@@ -9,9 +9,11 @@ Pre-1.0. The API may change.
   Local geometry and colour helpers live in `geometry` and `colour`, and the crate depends on
   `tpt-colour` for sRGB transfer functions.
 - `Surface` implements `tpt_canvas::CanvasBackend`, replacing the stub `RasterBackend` trait.
-  Glyph runs without a glyph source, images not registered with `add_image`, blend modes, and gradients with non-pad spread,
-  non-sRGB interpolation, or unsorted or out-of-range stops are counted by
-  `Surface::unsupported()` and skipped.
+  Glyph runs without a glyph source, images not registered with `add_image`, images under a
+  non-Normal blend mode, and gradients with non-pad spread, non-sRGB interpolation, or unsorted
+  or out-of-range stops are counted by `Surface::unsupported()` and skipped.
+- The 12 canvas blend modes (`set_blend_mode`) apply to fills, strokes, blurred fills and clears
+  through `tpt_colour::composite::blend`. Normal keeps the source-over path.
 - `clear_path` fades covered pixels toward transparent in proportion to coverage. `fill_path_blurred`
   blurs the coverage mask with a separable Gaussian (sigma in user units). Both respect the clip and
   layers.
