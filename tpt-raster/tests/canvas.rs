@@ -3,6 +3,7 @@
 
 use tpt_canvas::color::{Color, ColorSpace, Stop};
 use tpt_canvas::path::PathBuilder;
+use tpt_canvas::style::StrokeStyle;
 use tpt_canvas::style::{BlendMode, FillRule, Paint, SpreadMode};
 use tpt_canvas::{Affine2 as CanvasAffine2, CanvasBackend, Vec2};
 use tpt_raster::Surface;
@@ -50,9 +51,9 @@ fn draw_scene<B: CanvasBackend + ?Sized>(backend: &mut B) {
     );
 }
 
-/// The pixel at `(x, y)` of an 8-pixel-wide surface.
+/// The pixel at `(x, y)`. Surfaces made by `Surface::new` have stride equal to width.
 fn px(s: &Surface<'_, Rgba8>, x: u32, y: u32) -> [u8; 4] {
-    s.as_slice()[(y * 8 + x) as usize]
+    s.as_slice()[(y * s.width() + x) as usize]
 }
 
 /// The same scene rasterized directly, with the device-space types.
@@ -166,7 +167,8 @@ fn undrawable_operations_are_counted_and_skipped() {
     s.fill_path_blurred(&square, &paint, FillRule::NonZero, 1.0);
     s.push_layer(0.5);
     s.pop_layer();
-    assert_eq!(s.unsupported(), 3);
+    // Layers are supported now, so only the clear and the blurred fill are counted.
+    assert_eq!(s.unsupported(), 2);
     assert!(
         s.as_slice().iter().all(|p| *p == [0u8; 4]),
         "nothing was drawn"
@@ -174,22 +176,132 @@ fn undrawable_operations_are_counted_and_skipped() {
 }
 
 #[test]
-fn fills_under_clip_or_blend_are_counted_not_drawn_wrong() {
+fn blend_modes_are_counted_and_skipped() {
     let mut sq = PathBuilder::new();
     sq.rect(0.0, 0.0, 4.0, 4.0);
     let square = sq.build();
     let paint = Paint::Solid(Color::rgba(1.0, 0.0, 0.0, 1.0));
 
     let mut s = Surface::<Rgba8>::new(4, 4, ColorSpaceId::Srgb).unwrap();
-    s.push_clip(&square);
     s.fill_path(&square, &paint, FillRule::NonZero);
-    s.pop_clip();
     s.set_blend_mode(BlendMode::Multiply);
     s.fill_path(&square, &paint, FillRule::NonZero);
     s.set_blend_mode(BlendMode::Normal);
 
-    assert_eq!(s.unsupported(), 3, "clip push plus two blocked fills");
-    assert!(s.as_slice().iter().all(|p| *p == [0u8; 4]));
+    assert_eq!(s.unsupported(), 1, "only the Multiply fill is skipped");
+    assert_eq!(px(&s, 0, 0), [255, 0, 0, 255], "the Normal fill drew");
+}
+
+#[test]
+fn clip_restricts_fills_to_the_clip_path() {
+    let mut full = PathBuilder::new();
+    full.rect(0.0, 0.0, 4.0, 4.0);
+    let full = full.build();
+    let mut half = PathBuilder::new();
+    half.rect(0.0, 0.0, 2.0, 4.0);
+    let half = half.build();
+    let red = Paint::Solid(Color::rgba(1.0, 0.0, 0.0, 1.0));
+
+    let mut s = Surface::<Rgba8>::new(4, 4, ColorSpaceId::Srgb).unwrap();
+    s.push_clip(&half);
+    s.fill_path(&full, &red, FillRule::NonZero);
+    s.pop_clip();
+
+    assert_eq!(s.unsupported(), 0);
+    assert_eq!(px(&s, 0, 1), [255, 0, 0, 255], "inside the clip");
+    assert_eq!(px(&s, 3, 1), [0, 0, 0, 0], "outside the clip");
+}
+
+#[test]
+fn nested_clips_intersect_and_pop_restores_the_outer_clip() {
+    let mut a = PathBuilder::new();
+    a.rect(0.0, 0.0, 3.0, 4.0);
+    let a = a.build();
+    let mut b = PathBuilder::new();
+    b.rect(1.0, 0.0, 3.0, 4.0);
+    let b = b.build();
+    let mut full = PathBuilder::new();
+    full.rect(0.0, 0.0, 4.0, 4.0);
+    let full = full.build();
+    let red = Paint::Solid(Color::rgba(1.0, 0.0, 0.0, 1.0));
+    let green = Paint::Solid(Color::rgba(0.0, 1.0, 0.0, 1.0));
+
+    let mut s = Surface::<Rgba8>::new(4, 4, ColorSpaceId::Srgb).unwrap();
+    s.push_clip(&a);
+    s.push_clip(&b);
+    // Intersection of a and b is x in 1..3.
+    s.fill_path(&full, &red, FillRule::NonZero);
+    s.pop_clip();
+    // Back to clip a only: x in 0..3 is drawn.
+    s.fill_path(&full, &green, FillRule::NonZero);
+    s.pop_clip();
+
+    assert_eq!(s.unsupported(), 0);
+    assert_eq!(px(&s, 0, 0), [0, 255, 0, 255], "x=0 is in a only, so green");
+    assert_eq!(
+        px(&s, 1, 0),
+        [0, 255, 0, 255],
+        "x=1 is drawn last, so green"
+    );
+    assert_eq!(px(&s, 3, 0), [0, 0, 0, 0], "x=3 is in neither clip");
+}
+
+#[test]
+fn stroke_fills_the_band_around_the_line() {
+    let mut line = PathBuilder::new();
+    line.move_to(0.0, 2.0);
+    line.line_to(4.0, 2.0);
+    let line = line.build();
+    let style = StrokeStyle {
+        width: 2.0,
+        ..StrokeStyle::default()
+    };
+
+    let mut s = Surface::<Rgba8>::new(4, 4, ColorSpaceId::Srgb).unwrap();
+    s.stroke_path(
+        &line,
+        &Paint::Solid(Color::rgba(1.0, 1.0, 1.0, 1.0)),
+        &style,
+    );
+
+    assert_eq!(s.unsupported(), 0);
+    assert_eq!(px(&s, 0, 1), [255, 255, 255, 255], "top half of the band");
+    assert_eq!(
+        px(&s, 3, 2),
+        [255, 255, 255, 255],
+        "bottom half of the band"
+    );
+    assert_eq!(px(&s, 0, 0), [0, 0, 0, 0], "above the band");
+    assert_eq!(px(&s, 0, 3), [0, 0, 0, 0], "below the band");
+}
+
+#[test]
+fn translucent_layer_composites_onto_its_parent() {
+    let mut full = PathBuilder::new();
+    full.rect(0.0, 0.0, 4.0, 4.0);
+    let full = full.build();
+
+    let mut s = Surface::<Rgba8>::new(4, 4, ColorSpaceId::Srgb).unwrap();
+    s.fill_path(
+        &full,
+        &Paint::Solid(Color::rgba(0.0, 0.0, 1.0, 1.0)),
+        FillRule::NonZero,
+    );
+    s.push_layer(0.5);
+    s.fill_path(
+        &full,
+        &Paint::Solid(Color::rgba(1.0, 0.0, 0.0, 1.0)),
+        FillRule::NonZero,
+    );
+    s.pop_layer();
+
+    assert_eq!(s.unsupported(), 0);
+    // Half red over blue gives (0.5, 0, 0.5), fully opaque. Allow one step of rounding.
+    let p = px(&s, 2, 2);
+    assert!((p[0] as i32 - 128).abs() <= 1, "red {p:?}");
+    assert_eq!(p[1], 0);
+    assert!((p[2] as i32 - 128).abs() <= 1, "blue {p:?}");
+    assert_eq!(p[3], 255);
 }
 
 #[test]

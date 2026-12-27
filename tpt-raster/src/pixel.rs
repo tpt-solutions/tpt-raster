@@ -8,7 +8,8 @@ use crate::round::unit_to_u8;
 /// A pixel value type that can live in a [`crate::Surface`].
 pub trait PixelFormat: Copy + Default + core::fmt::Debug {
     /// One pixel's raw storage element (one per pixel, not per channel).
-    type Storage: Copy + Default;
+    /// `'static` so owned surfaces (for example compositing layers) can hold any format.
+    type Storage: Copy + Default + 'static;
 
     /// Bytes occupied by one pixel in storage.
     const BYTES_PER_PIXEL: usize = core::mem::size_of::<Self::Storage>();

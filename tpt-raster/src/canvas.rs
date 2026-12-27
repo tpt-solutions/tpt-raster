@@ -1,60 +1,70 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! `tpt_canvas::CanvasBackend` for [`Surface`].
 //!
-//! Vector work stays in `tpt-canvas`. This module turns its paths, paints and
-//! transform stack into pixels. Operations this backend cannot draw correctly
-//! are counted in [`Surface::unsupported`] and skipped. They are never drawn
-//! wrong without a record (spec §7.7 rule 4).
+//! Vector work stays in `tpt-canvas`. This module turns its paths, paints,
+//! transform stack, clips and layers into pixels. Operations this backend cannot
+//! draw correctly are counted in [`Surface::unsupported`] and skipped. They are
+//! never drawn wrong without a record (spec §7.7 rule 4).
 
+use alloc::rc::Rc;
 use alloc::vec::Vec;
 
 use tpt_canvas::color::ColorSpace as CanvasColorSpace;
 use tpt_canvas::image::ImageRef;
 use tpt_canvas::path::Path;
+use tpt_canvas::stroke::stroke_outline;
 use tpt_canvas::style::{BlendMode, FillRule, Paint as CanvasPaint, SpreadMode, StrokeStyle};
 use tpt_canvas::text::ShapedRun;
 use tpt_canvas::{Affine2 as CanvasAffine2, CanvasBackend, Rect};
 
+use crate::composite::{SourceOver, composite_surface};
 use crate::geometry::{Affine2, FlattenedPath, Paint};
 use crate::pixel::PixelFormat;
-use crate::rasterize::rasterize_path;
-use crate::surface::Surface;
+use crate::rasterize::{Mask, coverage_mask, fill_mask};
+use crate::surface::{Surface, SurfaceError};
 
 /// Flattening tolerance in device pixels. Converted to user units per transform.
 const FLATTEN_TOLERANCE_DEVICE: f32 = 0.1;
 
+/// One open layer: an offscreen surface composited onto its parent on pop.
+struct Layer<P: PixelFormat> {
+    alpha: f32,
+    /// `None` when the layer could not be allocated. Drawing into it is then counted as failed.
+    surface: Option<Surface<'static, P>>,
+}
+
 /// Canvas state the backend tracks alongside the pixels.
-#[derive(Clone, Debug)]
-pub struct CanvasState {
+pub struct CanvasState<P: PixelFormat> {
     ctm: Affine2,
     ctm_stack: Vec<Affine2>,
     blend: BlendMode,
-    clip_depth: u32,
-    layer_alphas: Vec<f32>,
+    /// The intersection of every open clip, or `None` when unclipped.
+    clip: Option<Rc<Mask>>,
+    clip_stack: Vec<Option<Rc<Mask>>>,
+    layers: Vec<Layer<P>>,
     unsupported: u64,
     failed: u64,
 }
 
-impl Default for CanvasState {
+impl<P: PixelFormat> Default for CanvasState<P> {
     fn default() -> Self {
         Self {
             ctm: Affine2::IDENTITY,
             ctm_stack: Vec::new(),
             blend: BlendMode::Normal,
-            clip_depth: 0,
-            layer_alphas: Vec::new(),
+            clip: None,
+            clip_stack: Vec::new(),
+            layers: Vec::new(),
             unsupported: 0,
             failed: 0,
         }
     }
 }
 
-impl CanvasState {
-    /// Whether a fill drawn now would need clip, blend or layer support.
-    fn fill_blocked(&self) -> bool {
-        self.clip_depth > 0
-            || self.blend != BlendMode::Normal
-            || self.layer_alphas.iter().any(|&a| a != 1.0)
+impl<P: PixelFormat> CanvasState<P> {
+    /// Whether a fill or stroke drawn now needs blend support this backend lacks.
+    fn blend_blocked(&self) -> bool {
+        self.blend != BlendMode::Normal
     }
 }
 
@@ -156,16 +166,33 @@ fn flatten_for(path: &Path, ctm: &Affine2) -> FlattenedPath {
     out
 }
 
+/// Rasterizes `path` (user space, through `ctm`) and paints it into `target`,
+/// restricted to `clip` when one is set.
+fn fill_into<P: PixelFormat>(
+    target: &mut Surface<'_, P>,
+    path: &FlattenedPath,
+    ctm: &Affine2,
+    rule: FillRule,
+    paint: &Paint,
+    clip: Option<&Mask>,
+) -> Result<(), SurfaceError> {
+    let mut mask = coverage_mask(target.width(), target.height(), path, ctm, rule)?;
+    if let Some(clip) = clip {
+        mask.multiply_by(clip)?;
+    }
+    fill_mask(target, &mask, paint)
+}
+
 impl<P: PixelFormat> Surface<'_, P> {
     /// Number of operations skipped because this backend does not draw them yet.
     ///
-    /// Counts every stroke, glyph run, image, blurred fill, clear, clip, layer,
-    /// blend mode, and paint or state the rasterizer cannot draw correctly.
+    /// Counts every glyph run, image, blurred fill, clear, blend mode, and paint the
+    /// rasterizer cannot draw correctly.
     pub fn unsupported(&self) -> u64 {
         self.canvas.unsupported
     }
 
-    /// Number of fills that were supported but failed inside the rasterizer
+    /// Number of supported operations that failed inside the rasterizer
     /// (for example, a coverage mask too large to allocate).
     pub fn failed_fills(&self) -> u64 {
         self.canvas.failed
@@ -174,11 +201,32 @@ impl<P: PixelFormat> Surface<'_, P> {
     fn count_unsupported(&mut self) {
         self.canvas.unsupported = self.canvas.unsupported.saturating_add(1);
     }
+
+    fn count_failed(&mut self) {
+        self.canvas.failed = self.canvas.failed.saturating_add(1);
+    }
+
+    /// Paints `path` (user space) with `paint` under `rule`, into the innermost open layer
+    /// or into this surface, clipped to the current clip.
+    fn draw_fill(&mut self, path: &FlattenedPath, paint: &Paint, rule: FillRule) {
+        let ctm = self.canvas.ctm;
+        let clip = self.canvas.clip.clone();
+        let result = match self.canvas.layers.last_mut() {
+            Some(layer) => match layer.surface.as_mut() {
+                Some(surface) => fill_into(surface, path, &ctm, rule, paint, clip.as_deref()),
+                None => Err(SurfaceError::SizeOverflow),
+            },
+            None => fill_into(self, path, &ctm, rule, paint, clip.as_deref()),
+        };
+        if result.is_err() {
+            self.count_failed();
+        }
+    }
 }
 
 impl<P: PixelFormat> CanvasBackend for Surface<'_, P> {
     fn fill_path(&mut self, path: &Path, paint: &CanvasPaint, rule: FillRule) {
-        if self.canvas.fill_blocked() {
+        if self.canvas.blend_blocked() {
             self.count_unsupported();
             return;
         }
@@ -188,13 +236,29 @@ impl<P: PixelFormat> CanvasBackend for Surface<'_, P> {
             return;
         };
         let flat = flatten_for(path, &ctm);
-        if rasterize_path(self, &flat, &ctm, rule, &device_paint).is_err() {
-            self.canvas.failed = self.canvas.failed.saturating_add(1);
-        }
+        self.draw_fill(&flat, &device_paint, rule);
     }
 
-    fn stroke_path(&mut self, _path: &Path, _paint: &CanvasPaint, _style: &StrokeStyle) {
-        self.count_unsupported();
+    fn stroke_path(&mut self, path: &Path, paint: &CanvasPaint, style: &StrokeStyle) {
+        if self.canvas.blend_blocked() {
+            self.count_unsupported();
+            return;
+        }
+        let ctm = self.canvas.ctm;
+        let Some(device_paint) = to_device_paint(paint, &ctm) else {
+            self.count_unsupported();
+            return;
+        };
+        // The outline is built in user space, so the stroke width scales with the transform.
+        let scale = device_scale(&ctm).max(f32::MIN_POSITIVE);
+        let user_tolerance = FLATTEN_TOLERANCE_DEVICE / scale;
+        let flat = path.flatten(user_tolerance);
+        let mut outline = FlattenedPath::new();
+        for polygon in stroke_outline(&flat, style, user_tolerance) {
+            outline.push_contour(polygon.iter().map(|p| [p.x, p.y]).collect());
+        }
+        // Stroke outlines are filled non-zero, as in the reference raster backend.
+        self.draw_fill(&outline, &device_paint, FillRule::NonZero);
     }
 
     fn draw_glyphs(&mut self, _run: &ShapedRun, _paint: &CanvasPaint) {
@@ -223,13 +287,31 @@ impl<P: PixelFormat> CanvasBackend for Surface<'_, P> {
         self.canvas.blend = mode;
     }
 
-    fn push_clip(&mut self, _path: &Path) {
-        self.canvas.clip_depth = self.canvas.clip_depth.saturating_add(1);
-        self.count_unsupported();
+    fn push_clip(&mut self, path: &Path) {
+        let ctm = self.canvas.ctm;
+        let previous = self.canvas.clip.clone();
+        self.canvas.clip_stack.push(previous.clone());
+        let flat = flatten_for(path, &ctm);
+        let (w, h) = (self.width(), self.height());
+        let mut mask = match coverage_mask(w, h, &flat, &ctm, FillRule::NonZero) {
+            Ok(mask) => mask,
+            Err(_) => {
+                // A clip that cannot be built clips everything away, rather than nothing.
+                self.count_failed();
+                Mask::zeros(w, h)
+            }
+        };
+        if let Some(prev) = previous.as_deref()
+            && mask.multiply_by(prev).is_err()
+        {
+            self.count_failed();
+            mask = Mask::zeros(w, h);
+        }
+        self.canvas.clip = Some(Rc::new(mask));
     }
 
     fn pop_clip(&mut self) {
-        self.canvas.clip_depth = self.canvas.clip_depth.saturating_sub(1);
+        self.canvas.clip = self.canvas.clip_stack.pop().unwrap_or(None);
     }
 
     fn push_transform(&mut self, transform: &CanvasAffine2) {
@@ -245,13 +327,34 @@ impl<P: PixelFormat> CanvasBackend for Surface<'_, P> {
     }
 
     fn push_layer(&mut self, alpha: f32) {
-        self.canvas.layer_alphas.push(alpha);
-        if alpha != 1.0 {
-            self.count_unsupported();
+        let (w, h, cs) = (self.width(), self.height(), self.color_space());
+        let surface = Surface::<P>::new(w, h, cs).ok();
+        if surface.is_none() {
+            self.count_failed();
         }
+        self.canvas.layers.push(Layer {
+            alpha: alpha.clamp(0.0, 1.0),
+            surface,
+        });
     }
 
     fn pop_layer(&mut self) {
-        self.canvas.layer_alphas.pop();
+        let Some(layer) = self.canvas.layers.pop() else {
+            return;
+        };
+        let Some(content) = layer.surface else {
+            return;
+        };
+        // Composite into the enclosing layer if there is one, otherwise into this surface.
+        let result = match self.canvas.layers.last_mut() {
+            Some(parent) => match parent.surface.as_mut() {
+                Some(parent) => composite_surface(parent, &content, layer.alpha, SourceOver),
+                None => Err(SurfaceError::SizeOverflow),
+            },
+            None => composite_surface(self, &content, layer.alpha, SourceOver),
+        };
+        if result.is_err() {
+            self.count_failed();
+        }
     }
 }

@@ -59,6 +59,26 @@ impl Mask {
     pub fn as_slice(&self) -> &[f32] {
         &self.data
     }
+
+    /// A mask of `width` × `height` pixels with no coverage anywhere.
+    pub fn zeros(width: u32, height: u32) -> Mask {
+        Mask {
+            width,
+            height,
+            data: vec![0.0; width as usize * height as usize],
+        }
+    }
+
+    /// Multiplies this mask by `other`, pixel by pixel. This is the intersection of two clips.
+    pub fn multiply_by(&mut self, other: &Mask) -> Result<(), SurfaceError> {
+        if self.width != other.width || self.height != other.height {
+            return Err(SurfaceError::DimensionMismatch);
+        }
+        for (a, b) in self.data.iter_mut().zip(&other.data) {
+            *a *= *b;
+        }
+        Ok(())
+    }
 }
 
 /// Rasterizes `path` into a coverage mask of `width` × `height` pixels.

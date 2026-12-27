@@ -9,9 +9,11 @@ Pre-1.0. The API may change.
   Local geometry and colour helpers live in `geometry` and `colour`, and the crate depends on
   `tpt-colour` for sRGB transfer functions.
 - `Surface` implements `tpt_canvas::CanvasBackend`, replacing the stub `RasterBackend` trait.
-  Stroke, glyph, image, blurred fill, clear, clip, blend and non-opaque layer operations are
-  counted by `Surface::unsupported()` and skipped. Gradients other than two-stop sRGB pad gradients
-  are counted the same way.
+  Glyph runs, images, blurred fills, clears, blend modes and gradients other than two-stop sRGB
+  pad gradients are counted by `Surface::unsupported()` and skipped.
+- Clips are coverage masks intersected on push and restored on pop.
+- Strokes are built with `tpt_canvas::stroke::stroke_outline` and filled non-zero.
+- Layers are offscreen surfaces composited onto their parent with the layer alpha on pop.
 - `Rng::below` now takes and returns `usize` (the real `tpt-testkit` signature).
 
 ### Added

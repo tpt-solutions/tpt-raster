@@ -88,7 +88,7 @@ pub struct Surface<'a, P: PixelFormat> {
     height: u32,
     stride: u32,
     color_space: ColorSpaceId,
-    pub(crate) canvas: crate::canvas::CanvasState,
+    pub(crate) canvas: crate::canvas::CanvasState<P>,
 }
 
 /// Number of storage elements needed to hold `height` rows of `width` pixels at `stride`.
