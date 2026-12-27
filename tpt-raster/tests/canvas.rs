@@ -157,23 +157,112 @@ fn transform_stack_applies_and_pops() {
 }
 
 #[test]
-fn undrawable_operations_are_counted_and_skipped() {
+fn layers_are_drawn_through_without_being_counted() {
     let mut sq = PathBuilder::new();
     sq.rect(0.0, 0.0, 4.0, 4.0);
     let square = sq.build();
     let paint = Paint::Solid(Color::rgba(1.0, 0.0, 0.0, 1.0));
 
     let mut s = Surface::<Rgba8>::new(4, 4, ColorSpaceId::Srgb).unwrap();
-    s.clear_path(&square);
-    s.fill_path_blurred(&square, &paint, FillRule::NonZero, 1.0);
-    s.push_layer(0.5);
+    s.push_layer(1.0);
+    s.fill_path(&square, &paint, FillRule::NonZero);
     s.pop_layer();
-    // Layers are supported now, so only the clear and the blurred fill are counted.
-    assert_eq!(s.unsupported(), 2);
-    assert!(
-        s.as_slice().iter().all(|p| *p == [0u8; 4]),
-        "nothing was drawn"
+    assert_eq!(s.unsupported(), 0);
+    assert_eq!(px(&s, 2, 2), [255, 0, 0, 255]);
+}
+
+fn full_red_4x4() -> Surface<'static, Rgba8> {
+    let mut sq = PathBuilder::new();
+    sq.rect(0.0, 0.0, 4.0, 4.0);
+    let mut s = Surface::<Rgba8>::new(4, 4, ColorSpaceId::Srgb).unwrap();
+    s.fill_path(
+        &sq.build(),
+        &Paint::Solid(Color::rgba(1.0, 0.0, 0.0, 1.0)),
+        FillRule::NonZero,
     );
+    s
+}
+
+#[test]
+fn clear_removes_the_covered_pixels_only() {
+    let mut left = PathBuilder::new();
+    left.rect(0.0, 0.0, 2.0, 4.0);
+    let mut s = full_red_4x4();
+    s.clear_path(&left.build());
+
+    assert_eq!(s.unsupported(), 0);
+    assert_eq!(px(&s, 0, 0), [0, 0, 0, 0]);
+    assert_eq!(px(&s, 3, 0), [255, 0, 0, 255]);
+}
+
+#[test]
+fn clear_with_partial_coverage_fades_proportionally() {
+    // Half of pixel column 0 is covered, so half its alpha survives.
+    let mut half = PathBuilder::new();
+    half.rect(0.0, 0.0, 0.5, 4.0);
+    let mut s = full_red_4x4();
+    s.clear_path(&half.build());
+
+    let a = px(&s, 0, 1)[3] as i32;
+    assert!((a - 128).abs() <= 1, "alpha {a}");
+    assert_eq!(px(&s, 1, 1), [255, 0, 0, 255]);
+}
+
+#[test]
+fn clear_respects_the_clip() {
+    let mut all = PathBuilder::new();
+    all.rect(0.0, 0.0, 4.0, 4.0);
+    let all = all.build();
+    let mut clip = PathBuilder::new();
+    clip.rect(0.0, 0.0, 2.0, 4.0);
+    let mut s = full_red_4x4();
+    s.push_clip(&clip.build());
+    s.clear_path(&all);
+    s.pop_clip();
+
+    assert_eq!(px(&s, 0, 0), [0, 0, 0, 0], "inside the clip");
+    assert_eq!(px(&s, 3, 0), [255, 0, 0, 255], "outside the clip");
+}
+
+#[test]
+fn zero_sigma_blurred_fill_is_sharp() {
+    let mut sq = PathBuilder::new();
+    sq.rect(1.0, 1.0, 2.0, 2.0);
+    let mut s = Surface::<Rgba8>::new(4, 4, ColorSpaceId::Srgb).unwrap();
+    s.fill_path_blurred(
+        &sq.build(),
+        &Paint::Solid(Color::rgba(1.0, 0.0, 0.0, 1.0)),
+        FillRule::NonZero,
+        0.0,
+    );
+
+    assert_eq!(s.unsupported(), 0);
+    assert_eq!(px(&s, 1, 1), [255, 0, 0, 255]);
+    assert_eq!(px(&s, 0, 1), [0, 0, 0, 0]);
+}
+
+#[test]
+fn blurred_fill_fades_out_from_the_centre() {
+    let mut sq = PathBuilder::new();
+    sq.rect(2.0, 2.0, 4.0, 4.0);
+    let mut s = Surface::<Rgba8>::new(8, 8, ColorSpaceId::Srgb).unwrap();
+    s.fill_path_blurred(
+        &sq.build(),
+        &Paint::Solid(Color::rgba(1.0, 0.0, 0.0, 1.0)),
+        FillRule::NonZero,
+        1.0,
+    );
+
+    let centre = px(&s, 3, 3)[3];
+    let edge = px(&s, 1, 3)[3];
+    let far = px(&s, 0, 0)[3];
+    assert!(centre > 200, "centre {centre}");
+    assert!(
+        edge > 0 && edge < centre,
+        "edge {edge} between far {far} and centre {centre}"
+    );
+    // Two pixels out at a sigma of 1 leaves only the Gaussian tail.
+    assert!(far <= 2, "far corner {far} should be near zero");
 }
 
 #[test]

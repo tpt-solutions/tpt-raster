@@ -310,6 +310,22 @@ fn draw_image_quad<P: PixelFormat>(
     Ok(())
 }
 
+/// Fades the pixels under `mask` toward transparent: a pixel with coverage `c` keeps `1 - c` of
+/// its premultiplied value. Colour and paint are ignored, as the clear contract requires.
+fn clear_mask<P: PixelFormat>(target: &mut Surface<'_, P>, mask: &Mask) {
+    for y in 0..target.height() {
+        for x in 0..target.width() {
+            let cov = mask.get(x, y).clamp(0.0, 1.0);
+            if cov <= 0.0 {
+                continue;
+            }
+            let keep = 1.0 - cov;
+            let p = premultiply(target.get_pixel(x, y).to_f32()).map(|c| c * keep);
+            target.set_pixel(x, y, P::from_f32(unpremultiply(p)));
+        }
+    }
+}
+
 impl<P: PixelFormat> Surface<'_, P> {
     /// Number of operations skipped because this backend does not draw them yet.
     ///
@@ -341,6 +357,42 @@ impl<P: PixelFormat> Surface<'_, P> {
 
     fn count_failed(&mut self) {
         self.canvas.failed = self.canvas.failed.saturating_add(1);
+    }
+
+    /// Paints a device-space coverage `mask` with `paint`, restricted to the current clip, into
+    /// the innermost open layer or into this surface.
+    fn draw_mask_fill(&mut self, mut mask: Mask, paint: &Paint) -> Result<(), SurfaceError> {
+        if let Some(clip) = self.canvas.clip.clone() {
+            mask.multiply_by(&clip)?;
+        }
+        match self.canvas.layers.last_mut() {
+            Some(layer) => match layer.surface.as_mut() {
+                Some(surface) => fill_mask(surface, &mask, paint),
+                None => Err(SurfaceError::SizeOverflow),
+            },
+            None => fill_mask(self, &mask, paint),
+        }
+    }
+
+    /// Clears the device-space coverage `mask`, restricted to the current clip, in the innermost
+    /// open layer or in this surface.
+    fn draw_mask_clear(&mut self, mut mask: Mask) -> Result<(), SurfaceError> {
+        if let Some(clip) = self.canvas.clip.clone() {
+            mask.multiply_by(&clip)?;
+        }
+        match self.canvas.layers.last_mut() {
+            Some(layer) => match layer.surface.as_mut() {
+                Some(surface) => {
+                    clear_mask(surface, &mask);
+                    Ok(())
+                }
+                None => Err(SurfaceError::SizeOverflow),
+            },
+            None => {
+                clear_mask(self, &mask);
+                Ok(())
+            }
+        }
     }
 
     /// Paints `path` (user space) with `paint` under `rule`, into the innermost open layer
@@ -454,18 +506,38 @@ impl<P: PixelFormat> CanvasBackend for Surface<'_, P> {
         }
     }
 
-    fn clear_path(&mut self, _path: &Path) {
-        self.count_unsupported();
+    fn clear_path(&mut self, path: &Path) {
+        let ctm = self.canvas.ctm;
+        let flat = flatten_for(path, &ctm);
+        let (w, h) = (self.width(), self.height());
+        let result = coverage_mask(w, h, &flat, &ctm, FillRule::NonZero)
+            .and_then(|mask| self.draw_mask_clear(mask));
+        if result.is_err() {
+            self.count_failed();
+        }
     }
 
-    fn fill_path_blurred(
-        &mut self,
-        _path: &Path,
-        _paint: &CanvasPaint,
-        _rule: FillRule,
-        _sigma: f32,
-    ) {
-        self.count_unsupported();
+    fn fill_path_blurred(&mut self, path: &Path, paint: &CanvasPaint, rule: FillRule, sigma: f32) {
+        if self.canvas.blend_blocked() {
+            self.count_unsupported();
+            return;
+        }
+        let ctm = self.canvas.ctm;
+        let mut stops = Vec::new();
+        let Some(device_paint) = to_device_paint(paint, &ctm, &mut stops) else {
+            self.count_unsupported();
+            return;
+        };
+        // The contract gives sigma in user units; the mask is blurred in device pixels.
+        let device_sigma = sigma * device_scale(&ctm);
+        let flat = flatten_for(path, &ctm);
+        let (w, h) = (self.width(), self.height());
+        let result = coverage_mask(w, h, &flat, &ctm, rule)
+            .map(|mask| mask.blurred(device_sigma))
+            .and_then(|mask| self.draw_mask_fill(mask, &device_paint));
+        if result.is_err() {
+            self.count_failed();
+        }
     }
 
     fn set_blend_mode(&mut self, mode: BlendMode) {

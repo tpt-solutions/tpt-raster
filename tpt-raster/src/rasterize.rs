@@ -69,6 +69,49 @@ impl Mask {
         }
     }
 
+    /// A copy of this mask smeared by a separable Gaussian of standard deviation `sigma`
+    /// (device pixels). Coverage outside the mask is zero, so edges fade out at the border.
+    /// A non-positive or non-finite `sigma` returns an unchanged copy.
+    pub fn blurred(&self, sigma: f32) -> Mask {
+        let kernel = crate::filter::gaussian_kernel(sigma);
+        if kernel.len() == 1 {
+            return self.clone();
+        }
+        let r = (kernel.len() / 2) as i64;
+        let (w, h) = (self.width as i64, self.height as i64);
+        let mut horizontal = vec![0.0f32; self.data.len()];
+        for y in 0..h {
+            for x in 0..w {
+                let mut acc = 0.0f32;
+                for (k, weight) in kernel.iter().enumerate() {
+                    let sx = x + k as i64 - r;
+                    if (0..w).contains(&sx) {
+                        acc += weight * self.data[(y * w + sx) as usize];
+                    }
+                }
+                horizontal[(y * w + x) as usize] = acc;
+            }
+        }
+        let mut data = vec![0.0f32; self.data.len()];
+        for y in 0..h {
+            for x in 0..w {
+                let mut acc = 0.0f32;
+                for (k, weight) in kernel.iter().enumerate() {
+                    let sy = y + k as i64 - r;
+                    if (0..h).contains(&sy) {
+                        acc += weight * horizontal[(sy * w + x) as usize];
+                    }
+                }
+                data[(y * w + x) as usize] = acc;
+            }
+        }
+        Mask {
+            width: self.width,
+            height: self.height,
+            data,
+        }
+    }
+
     /// Multiplies this mask by `other`, pixel by pixel. This is the intersection of two clips.
     pub fn multiply_by(&mut self, other: &Mask) -> Result<(), SurfaceError> {
         if self.width != other.width || self.height != other.height {
