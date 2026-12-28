@@ -12,10 +12,11 @@ license = "MIT OR Apache-2.0"
 authors = ["TPT Solutions"]
 
 [workspace.dependencies]
-# Sibling repos, path-pinned until the single [patch] table exists (TODO.md 0.2).
-tpt-colour = { path = "../tpt-colour/crates/tpt-colour" }
-tpt-canvas = { path = "../tpt-canvas/crates/tpt-canvas" }
-tpt-testkit = { path = "../tpt-testkit/crates/tpt-testkit", default-features = false, features = ["fuzz"] }
+# Sibling repos, pinned to pushed commits so this crate fetches on its own (TODO.md 0.2).
+# Local development uses the sibling folders through the [patch] table below.
+tpt-colour = { git = "https://github.com/tpt-solutions/tpt-colour", rev = "417b1a85014084721a67551889ce26c0262b2bf3" }
+tpt-canvas = { git = "https://github.com/tpt-solutions/tpt-canvas", rev = "99aacceffbf8cb224b9aa6d14b4951ae2af2ea76" }
+tpt-testkit = { git = "https://github.com/tpt-solutions/tpt-testkit", rev = "e77a90198eed4235224a49e3226fe2c1b9f2247b", default-features = false, features = ["fuzz"] }
 
 # Real dependency. Pinned to the rev inspected in TODO.md (no tags exist upstream).
 tpt-simd-core = { git = "https://github.com/tpt-solutions/tpt-simd", rev = "be4f4c4e9dd8fa60460dcf6aae2afadab5ccd077" }
@@ -30,3 +31,13 @@ missing_docs = "warn"
 
 [workspace.lints.clippy]
 undocumented_unsafe_blocks = "warn"
+
+# Local sibling checkouts, so a clone of the sibling repos builds without fetching them.
+[patch."https://github.com/tpt-solutions/tpt-colour"]
+tpt-colour = { path = "../tpt-colour/crates/tpt-colour" }
+
+[patch."https://github.com/tpt-solutions/tpt-canvas"]
+tpt-canvas = { path = "../tpt-canvas/crates/tpt-canvas" }
+
+[patch."https://github.com/tpt-solutions/tpt-testkit"]
+tpt-testkit = { path = "../tpt-testkit/crates/tpt-testkit" }
