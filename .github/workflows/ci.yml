@@ -15,10 +15,18 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      # Cargo.toml path-pins sibling repos at ../<repo> (TODO.md 0.2), so clone them beside this one.
+      - name: Clone sibling crates
+        shell: bash
+        run: |
+          git clone --depth 1 https://github.com/tpt-solutions/tpt-colour ../tpt-colour
+          git clone --depth 1 https://github.com/tpt-solutions/tpt-canvas ../tpt-canvas
+          git clone --depth 1 https://github.com/tpt-solutions/tpt-testkit ../tpt-testkit
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
-      - run: cargo fmt --all -- --check
+      # Scoped to this crate: --all would also format the sibling path dependencies.
+      - run: cargo fmt -p tpt-raster -- --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
 
   test:
@@ -29,6 +37,12 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+      - name: Clone sibling crates
+        shell: bash
+        run: |
+          git clone --depth 1 https://github.com/tpt-solutions/tpt-colour ../tpt-colour
+          git clone --depth 1 https://github.com/tpt-solutions/tpt-canvas ../tpt-canvas
+          git clone --depth 1 https://github.com/tpt-solutions/tpt-testkit ../tpt-testkit
       - uses: dtolnay/rust-toolchain@stable
       - run: cargo test --workspace
       - run: cargo test -p tpt-raster --features simd
@@ -37,6 +51,12 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Clone sibling crates
+        shell: bash
+        run: |
+          git clone --depth 1 https://github.com/tpt-solutions/tpt-colour ../tpt-colour
+          git clone --depth 1 https://github.com/tpt-solutions/tpt-canvas ../tpt-canvas
+          git clone --depth 1 https://github.com/tpt-solutions/tpt-testkit ../tpt-testkit
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: wasm32-unknown-unknown, thumbv7em-none-eabihf
