@@ -14,7 +14,7 @@ authors = ["TPT Solutions"]
 [workspace.dependencies]
 # Sibling repos, pinned to pushed commits so this crate fetches on its own (TODO.md 0.2).
 # Local development uses the sibling folders through the [patch] table below.
-tpt-colour = { git = "https://github.com/tpt-solutions/tpt-colour", rev = "417b1a85014084721a67551889ce26c0262b2bf3" }
+tpt-colour = { git = "https://github.com/tpt-solutions/tpt-colour", rev = "3ef4d08c89a7917193ef402936d5461430e61f60" }
 tpt-canvas = { git = "https://github.com/tpt-solutions/tpt-canvas", rev = "dc8679dd59956d99348f33caa6ea3c69bf9f0db5" }
 tpt-testkit = { git = "https://github.com/tpt-solutions/tpt-testkit", rev = "e77a90198eed4235224a49e3226fe2c1b9f2247b", default-features = false, features = ["fuzz"] }
 
@@ -31,13 +31,3 @@ missing_docs = "warn"
 
 [workspace.lints.clippy]
 undocumented_unsafe_blocks = "warn"
-
-# Local sibling checkouts, so a clone of the sibling repos builds without fetching them.
-[patch."https://github.com/tpt-solutions/tpt-colour"]
-tpt-colour = { path = "../tpt-colour/crates/tpt-colour" }
-
-[patch."https://github.com/tpt-solutions/tpt-canvas"]
-tpt-canvas = { path = "../tpt-canvas/crates/tpt-canvas" }
-
-[patch."https://github.com/tpt-solutions/tpt-testkit"]
-tpt-testkit = { path = "../tpt-testkit/crates/tpt-testkit" }

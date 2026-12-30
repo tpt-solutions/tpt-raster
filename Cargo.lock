@@ -95,6 +95,7 @@ dependencies = [
 [[package]]
 name = "tpt-canvas"
 version = "0.1.0"
+source = "git+https://github.com/tpt-solutions/tpt-canvas?rev=dc8679dd59956d99348f33caa6ea3c69bf9f0db5#dc8679dd59956d99348f33caa6ea3c69bf9f0db5"
 dependencies = [
  "libm",
 ]
@@ -102,6 +103,7 @@ dependencies = [
 [[package]]
 name = "tpt-colour"
 version = "0.1.0"
+source = "git+https://github.com/tpt-solutions/tpt-colour?rev=3ef4d08c89a7917193ef402936d5461430e61f60#3ef4d08c89a7917193ef402936d5461430e61f60"
 dependencies = [
  "tpt-colour-core",
  "tpt-colour-icc",
@@ -111,6 +113,7 @@ dependencies = [
 [[package]]
 name = "tpt-colour-core"
 version = "0.1.0"
+source = "git+https://github.com/tpt-solutions/tpt-colour?rev=3ef4d08c89a7917193ef402936d5461430e61f60#3ef4d08c89a7917193ef402936d5461430e61f60"
 dependencies = [
  "libm",
 ]
@@ -118,6 +121,7 @@ dependencies = [
 [[package]]
 name = "tpt-colour-icc"
 version = "0.1.0"
+source = "git+https://github.com/tpt-solutions/tpt-colour?rev=3ef4d08c89a7917193ef402936d5461430e61f60#3ef4d08c89a7917193ef402936d5461430e61f60"
 dependencies = [
  "libm",
  "tpt-colour-core",
@@ -126,6 +130,7 @@ dependencies = [
 [[package]]
 name = "tpt-colour-manage"
 version = "0.1.0"
+source = "git+https://github.com/tpt-solutions/tpt-colour?rev=3ef4d08c89a7917193ef402936d5461430e61f60#3ef4d08c89a7917193ef402936d5461430e61f60"
 dependencies = [
  "libm",
  "tpt-colour-core",
@@ -180,6 +185,7 @@ dependencies = [
 [[package]]
 name = "tpt-testkit"
 version = "0.1.0"
+source = "git+https://github.com/tpt-solutions/tpt-testkit?rev=e77a90198eed4235224a49e3226fe2c1b9f2247b#e77a90198eed4235224a49e3226fe2c1b9f2247b"
 dependencies = [
  "serde",
  "serde_json",
