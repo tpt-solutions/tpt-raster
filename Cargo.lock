@@ -95,9 +95,10 @@ dependencies = [
 [[package]]
 name = "tpt-canvas"
 version = "0.1.0"
-source = "git+https://github.com/tpt-solutions/tpt-canvas?rev=dc8679dd59956d99348f33caa6ea3c69bf9f0db5#dc8679dd59956d99348f33caa6ea3c69bf9f0db5"
+source = "git+https://github.com/tpt-solutions/tpt-canvas?rev=f5911a880433f491787801c766f98e7f21106e53#f5911a880433f491787801c766f98e7f21106e53"
 dependencies = [
  "libm",
+ "tpt-colour",
 ]
 
 [[package]]

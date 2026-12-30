@@ -15,7 +15,7 @@ authors = ["TPT Solutions"]
 # Sibling repos, pinned to pushed commits so this crate fetches on its own (TODO.md 0.2).
 # Local development uses the sibling folders through the [patch] table below.
 tpt-colour = { git = "https://github.com/tpt-solutions/tpt-colour", rev = "3ef4d08c89a7917193ef402936d5461430e61f60" }
-tpt-canvas = { git = "https://github.com/tpt-solutions/tpt-canvas", rev = "dc8679dd59956d99348f33caa6ea3c69bf9f0db5" }
+tpt-canvas = { git = "https://github.com/tpt-solutions/tpt-canvas", rev = "f5911a880433f491787801c766f98e7f21106e53" }
 tpt-testkit = { git = "https://github.com/tpt-solutions/tpt-testkit", rev = "e77a90198eed4235224a49e3226fe2c1b9f2247b", default-features = false, features = ["fuzz"] }
 
 # Real dependency. Pinned to the rev inspected in TODO.md (no tags exist upstream).
